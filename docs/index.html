@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bóng Đá Số Châu Âu — Lịch Thi Đấu, Tỷ Lệ 1X2 &amp; Lịch Sử Từ 2005</title>
+  <meta name="description" content="Cập nhật lịch thi đấu bóng đá châu Âu hôm nay, tỷ lệ cược châu Âu (1X2), lịch sử đối đầu từ năm 2005 và thống kê phong độ 10 trận gần nhất kèm tỷ lệ thắng thua." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">1X2</div>
+        <div>
+          <h1 class="brand-title">Bóng Đá Số Châu Âu</h1>
+          <div class="brand-sub" id="subtitle-meta">Lịch đấu · Tỷ lệ Châu Âu 1X2 · Dữ liệu lịch sử 2005–2026</div>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <nav class="day-tabs" id="day-tabs" aria-label="Chọn ngày thi đấu"></nav>
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="Đổi giao diện sáng tối">
+          <span id="theme-label">Tối</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="meta-strip" aria-label="Thông tin cập nhật">
+      <div class="meta-items" id="meta-items">
+        <span class="meta-item">Đang tải dữ liệu...</span>
+      </div>
+      <span class="meta-hint">Nhấn vào bất kỳ trận đấu nào để xem Đối đầu từ 2005 &amp; 10 trận gần nhất</span>
+    </section>
+
+    <section class="toolbar" aria-label="Tìm kiếm và sắp xếp">
+      <div class="search-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"></circle>
+          <path d="M21 21l-4.35-4.35"></path>
+        </svg>
+        <input
+          type="search"
+          id="search-input"
+          class="search-input"
+          placeholder="Tìm đội bóng hoặc giải đấu (vd: Bayern, PSG, Roma)..."
+          autocomplete="off"
+        />
+      </div>
+
+      <div class="toolbar-right">
+        <select id="sort-select" class="select-control" aria-label="Sắp xếp trận đấu">
+          <option value="league">Sắp xếp: Theo giải đấu</option>
+          <option value="time">Sắp xếp: Theo giờ thi đấu</option>
+          <option value="fav">Sắp xếp: Cửa trên đậm nhất</option>
+          <option value="close">Sắp xếp: Kèo cân bằng nhất</option>
+        </select>
+      </div>
+    </section>
+
+    <nav class="league-pills" id="league-pills" aria-label="Lọc theo giải đấu"></nav>
+
+    <section id="matches-root" aria-label="Danh sách trận đấu"></section>
+  </main>
+
+  <footer class="footer">
+    <div id="footer-info">
+      Nguồn dữ liệu: Lịch thi đấu &amp; tỷ lệ cược trực tiếp (Châu Âu 1X2 Decimal) · Kho dữ liệu lịch sử Châu Âu từ năm 2005 (football-data.co.uk).
+    </div>
+  </footer>
+
+  <!-- Match Detail Slide-over Drawer -->
+  <div class="drawer-backdrop" id="drawer-backdrop"></div>
+  <aside class="drawer" id="match-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+    <div class="drawer-top">
+      <div class="drawer-league" id="drawer-league"></div>
+      <button class="close-btn" id="drawer-close" type="button" aria-label="Đóng chi tiết">&times;</button>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+
+  <script src="data/today_data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

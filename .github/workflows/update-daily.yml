@@ -1,0 +1,57 @@
+name: Update Bóng Đá Số Châu Âu
+
+on:
+  schedule:
+    # 08:00 GMT+7 (01:00 UTC) and 20:00 GMT+7 (13:00 UTC) daily
+    - cron: "0 1,13 * * *"
+  workflow_dispatch:
+    inputs:
+      full_history:
+        description: "Rebuild full 2005->present history DB?"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore historical CSV & SQLite cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/csv_cache
+            data/history.sqlite
+          key: bds-history-v1-${{ github.run_id }}
+          restore-keys: |
+            bds-history-v1-
+
+      - name: Run update_bds.py
+        run: |
+          if [ "${{ inputs.full_history }}" = "true" ]; then
+            python3 scripts/update_bds.py --full-history
+          else
+            python3 scripts/update_bds.py
+          fi
+
+      - name: Commit and push updated data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/data/today.json docs/data/today_data.js
+          if git diff --staged --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "chore(updatebds): refresh fixtures, 1X2 odds & history ($(date -u +%Y-%m-%d_%H:%M_UTC))"
+            git push
+          fi
