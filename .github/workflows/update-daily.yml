@@ -2,8 +2,8 @@ name: Update Bóng Đá Số Châu Âu
 
 on:
   schedule:
-    # 08:00 GMT+7 (01:00 UTC) and 20:00 GMT+7 (13:00 UTC) daily
-    - cron: "0 1,13 * * *"
+    # 09:00 sáng giờ Việt Nam (GMT+7) hằng ngày (= 02:00 UTC)
+    - cron: "0 2 * * *"
   workflow_dispatch:
     inputs:
       full_history:
