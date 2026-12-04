@@ -383,9 +383,9 @@ select {
 
 .league-header {
   display: grid;
-  grid-template-columns: 1fr 228px 92px 84px;
+  grid-template-columns: 1fr 216px 152px 86px 80px;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   padding: 10px 16px;
   background: var(--surface-subtle);
   border-bottom: 1px solid var(--border);
@@ -438,9 +438,9 @@ select {
 /* Match row */
 .match-row {
   display: grid;
-  grid-template-columns: 1fr 228px 92px 84px;
+  grid-template-columns: 1fr 216px 152px 86px 80px;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border);
   cursor: pointer;
@@ -589,9 +589,22 @@ select {
   color: var(--win);
 }
 
-.res-D {
+.res-HW {
+  background: var(--win-bg);
+  color: var(--win);
+  opacity: 0.82;
+}
+
+.res-D,
+.res-P {
   background: var(--draw-bg);
   color: var(--draw);
+}
+
+.res-HL {
+  background: var(--loss-bg);
+  color: var(--loss);
+  opacity: 0.82;
 }
 
 .res-L {
@@ -649,6 +662,36 @@ select {
   font-size: 10px;
   color: var(--ink-muted);
   margin-top: 3px;
+}
+
+.ah-col {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  min-height: 46px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+}
+
+.ah-line-label {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--brand);
+  line-height: 1.2;
+}
+
+.ah-odds-pair {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-secondary);
+  margin-top: 3px;
+  display: flex;
+  justify-content: center;
+  gap: 6px;
 }
 
 .move-up {
@@ -929,6 +972,59 @@ select {
   color: var(--ink-secondary);
 }
 
+.hero-markets-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.hero-market-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.hero-market-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+  margin-bottom: 6px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.hero-market-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.hero-market-cell {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+}
+
+.hero-market-cell.is-upper {
+  background: var(--odds-fav-bg);
+  border-color: var(--brand-border);
+}
+
+.hero-market-cell strong {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
 /* Detail Tabs */
 .detail-tabs {
   display: flex;
@@ -1131,6 +1227,11 @@ select {
   color: var(--win);
 }
 
+.badge-bet.push {
+  background: var(--draw-bg);
+  color: var(--draw);
+}
+
 .badge-bet.lost {
   background: var(--loss-bg);
   color: var(--loss);
@@ -1240,15 +1341,15 @@ select {
 }
 
 /* Responsive */
-@media (max-width: 900px) {
+@media (max-width: 980px) {
   .league-header {
-    grid-template-columns: 1fr 195px;
+    grid-template-columns: 1fr 196px 136px;
   }
   .league-header .hide-md {
     display: none;
   }
   .match-row {
-    grid-template-columns: 1fr 195px;
+    grid-template-columns: 1fr 196px 136px;
   }
   .match-row .ou-col,
   .match-row .action-col {
@@ -1259,7 +1360,7 @@ select {
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 680px) {
   .topbar-inner {
     padding: 10px 14px;
   }
@@ -1269,7 +1370,8 @@ select {
   .league-header {
     grid-template-columns: 1fr;
   }
-  .league-header .col-head-group {
+  .league-header .col-head-group,
+  .league-header .col-head-single {
     display: none;
   }
   .match-row {
@@ -1293,6 +1395,9 @@ select {
   }
   .hero-odds-grid {
     gap: 6px;
+  }
+  .hero-markets-grid {
+    grid-template-columns: 1fr;
   }
   .drawer-body {
     padding: 14px;

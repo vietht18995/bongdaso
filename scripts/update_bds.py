@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
-from build_history import DB_PATH, LEAGUES, build_database, parse_float  # noqa: E402
+from build_history import DB_PATH, LEAGUES, build_database, parse_float, parse_signed_float  # noqa: E402
 from team_names import TeamResolver, normalize_basic  # noqa: E402
 
 BASE_DIR = SCRIPT_DIR.parent
@@ -133,6 +133,9 @@ def fetch_fd_fixtures() -> Dict[Tuple[str, str, str], Dict[str, Any]]:
             b365_a = parse_float(row.get("B365A"))
             o25 = parse_float(row.get("Avg>2.5")) or parse_float(row.get("B365>2.5"))
             u25 = parse_float(row.get("Avg<2.5")) or parse_float(row.get("B365<2.5"))
+            ah_line = parse_signed_float(row.get("AHh"))
+            ah_h = parse_float(row.get("AvgAHH")) or parse_float(row.get("B365AHH"))
+            ah_a = parse_float(row.get("AvgAHA")) or parse_float(row.get("B365AHA"))
             if avg_h and avg_d and avg_a:
                 out[(date_iso, normalize_basic(home), normalize_basic(away))] = {
                     "avg_h": round(avg_h, 2),
@@ -143,6 +146,9 @@ def fetch_fd_fixtures() -> Dict[Tuple[str, str, str], Dict[str, Any]]:
                     "b365_a": round(b365_a, 2) if b365_a else None,
                     "o25": round(o25, 2) if o25 else None,
                     "u25": round(u25, 2) if u25 else None,
+                    "ah_line": ah_line,
+                    "ah_h": round(ah_h, 2) if ah_h else None,
+                    "ah_a": round(ah_a, 2) if ah_a else None,
                 }
     except Exception as e:
         print(f"[warn] Could not fetch football-data fixtures.csv: {e}")
@@ -215,6 +221,9 @@ def fetch_espn_scoreboard(league_meta: Dict[str, Any], date_yyyymmdd: str) -> Li
             "ah_line": None,
             "ah_h": None,
             "ah_a": None,
+            "open_ah_line": None,
+            "open_ah_h": None,
+            "open_ah_a": None,
             "provider": None,
         }
         if odds_list:
@@ -247,8 +256,15 @@ def fetch_espn_scoreboard(league_meta: Dict[str, Any], date_yyyymmdd: str) -> Li
                 ah_line = float(str(ah_line_raw).replace("+", "")) if ah_line_raw is not None else None
             except ValueError:
                 ah_line = None
+            open_ah_raw = (spread_blk.get("home") or {}).get("open", {}).get("line")
+            try:
+                open_ah_line = float(str(open_ah_raw).replace("+", "")) if open_ah_raw is not None else None
+            except ValueError:
+                open_ah_line = None
             ah_h = american_to_decimal((spread_blk.get("home") or {}).get("close", {}).get("odds"))
             ah_a = american_to_decimal((spread_blk.get("away") or {}).get("close", {}).get("odds"))
+            open_ah_h = american_to_decimal((spread_blk.get("home") or {}).get("open", {}).get("odds"))
+            open_ah_a = american_to_decimal((spread_blk.get("away") or {}).get("open", {}).get("odds"))
 
             odds_info.update(
                 {
@@ -264,6 +280,9 @@ def fetch_espn_scoreboard(league_meta: Dict[str, Any], date_yyyymmdd: str) -> Li
                     "ah_line": ah_line,
                     "ah_h": ah_h,
                     "ah_a": ah_a,
+                    "open_ah_line": open_ah_line,
+                    "open_ah_h": open_ah_h,
+                    "open_ah_a": open_ah_a,
                     "provider": provider,
                 }
             )
@@ -315,6 +334,28 @@ def evaluate_ah(gf: int, ga: int, ah_line: Optional[float]) -> Optional[str]:
     return "L"
 
 
+def flip_ah_result(res: Optional[str]) -> Optional[str]:
+    mapping = {"W": "L", "HW": "HL", "P": "P", "HL": "HW", "L": "W"}
+    return mapping.get(res) if res else None
+
+
+def calc_ah_profit(res: Optional[str], odd: Optional[float]) -> Optional[float]:
+    """Calculate 1-unit profit/loss for Asian Handicap (Decimal odds)."""
+    if not res or not odd:
+        return None
+    if res == "W":
+        return round(odd - 1.0, 2)
+    if res == "HW":
+        return round((odd - 1.0) / 2.0, 2)
+    if res == "P":
+        return 0.0
+    if res == "HL":
+        return -0.5
+    if res == "L":
+        return -1.0
+    return None
+
+
 def query_h2h(
     conn: sqlite3.Connection,
     home_aliases: List[str],
@@ -327,7 +368,7 @@ def query_h2h(
     ph_a = ",".join("?" for _ in away_aliases)
     sql = f"""
         SELECT div, season, match_date, home_team, away_team, fthg, ftag, ftr,
-               hthg, htag, odd_h, odd_d, odd_a, over_25, under_25, ah_line
+               hthg, htag, odd_h, odd_d, odd_a, over_25, under_25, ah_line, ah_h, ah_a
         FROM matches
         WHERE (home_team IN ({ph_h}) AND away_team IN ({ph_a}))
            OR (home_team IN ({ph_a}) AND away_team IN ({ph_h}))
@@ -339,7 +380,7 @@ def query_h2h(
     home_set = set(home_aliases)
     matches_out: List[Dict[str, Any]] = []
     for r in rows:
-        div, season, mdate, h_team, a_team, fthg, ftag, ftr, hthg, htag, oh, od, oa, o25, u25, ah = r
+        div, season, mdate, h_team, a_team, fthg, ftag, ftr, hthg, htag, oh, od, oa, o25, u25, ah, ahh, aha = r
         same_venue = h_team in home_set
         if same_venue:
             today_home_res = "W" if ftr == "H" else ("L" if ftr == "A" else "D")
@@ -357,6 +398,16 @@ def query_h2h(
             else:
                 fav = "A"
                 fav_won = ftr == "A"
+
+        ah_home_res = evaluate_ah(fthg, ftag, ah) if ah is not None else None
+        today_home_ah_res = ah_home_res if same_venue else flip_ah_result(ah_home_res)
+        # Did the Asian Handicap favorite (team giving handicap) cover?
+        ah_upper_res = None
+        if ah is not None and ah_home_res is not None:
+            if ah < 0:
+                ah_upper_res = ah_home_res
+            elif ah > 0:
+                ah_upper_res = flip_ah_result(ah_home_res)
 
         total_g = fthg + ftag
         matches_out.append(
@@ -382,6 +433,11 @@ def query_h2h(
                 "over_25": round(o25, 2) if o25 else None,
                 "under_25": round(u25, 2) if u25 else None,
                 "ah_line": ah,
+                "ah_h": round(ahh, 2) if ahh else None,
+                "ah_a": round(aha, 2) if aha else None,
+                "ah_home_res": ah_home_res,
+                "today_home_ah_res": today_home_ah_res,
+                "ah_upper_res": ah_upper_res,
                 "total_goals": total_g,
             }
         )
@@ -410,6 +466,14 @@ def _empty_h2h_summary() -> Dict[str, Any]:
         "fav_won": 0,
         "fav_total": 0,
         "fav_win_pct": 0.0,
+        "ah_total": 0,
+        "ah_home_wins": 0,
+        "ah_away_wins": 0,
+        "ah_pushes": 0,
+        "ah_home_win_pct": 0.0,
+        "ah_upper_wins": 0,
+        "ah_upper_total": 0,
+        "ah_upper_win_pct": 0.0,
         "since_year": None,
     }
 
@@ -426,6 +490,16 @@ def _summarize_h2h(items: List[Dict[str, Any]]) -> Dict[str, Any]:
     btts = sum(1 for m in items if m["fthg"] > 0 and m["ftag"] > 0)
     fav_items = [m for m in items if m["fav_won"] is not None]
     fav_won = sum(1 for m in fav_items if m["fav_won"])
+
+    ah_items = [m for m in items if m["today_home_ah_res"] is not None]
+    ah_hw = sum(1 for m in ah_items if m["today_home_ah_res"] in ("W", "HW"))
+    ah_aw = sum(1 for m in ah_items if m["today_home_ah_res"] in ("L", "HL"))
+    ah_p = sum(1 for m in ah_items if m["today_home_ah_res"] == "P")
+    ah_decided = ah_hw + ah_aw
+
+    ah_upper_items = [m for m in items if m["ah_upper_res"] in ("W", "HW", "L", "HL")]
+    ah_upper_wins = sum(1 for m in ah_upper_items if m["ah_upper_res"] in ("W", "HW"))
+
     earliest = items[-1]["date"][:4] if items else None
     return {
         "total": n,
@@ -443,6 +517,14 @@ def _summarize_h2h(items: List[Dict[str, Any]]) -> Dict[str, Any]:
         "fav_won": fav_won,
         "fav_total": len(fav_items),
         "fav_win_pct": round(fav_won * 100.0 / len(fav_items), 1) if fav_items else 0.0,
+        "ah_total": len(ah_items),
+        "ah_home_wins": ah_hw,
+        "ah_away_wins": ah_aw,
+        "ah_pushes": ah_p,
+        "ah_home_win_pct": round(ah_hw * 100.0 / ah_decided, 1) if ah_decided else 0.0,
+        "ah_upper_wins": ah_upper_wins,
+        "ah_upper_total": len(ah_upper_items),
+        "ah_upper_win_pct": round(ah_upper_wins * 100.0 / len(ah_upper_items), 1) if ah_upper_items else 0.0,
         "since_year": earliest,
     }
 
@@ -458,7 +540,7 @@ def query_last_n(
     ph = ",".join("?" for _ in team_aliases)
     sql = f"""
         SELECT div, season, match_date, home_team, away_team, fthg, ftag, ftr,
-               hthg, htag, odd_h, odd_d, odd_a, over_25, under_25, ah_line
+               hthg, htag, odd_h, odd_d, odd_a, over_25, under_25, ah_line, ah_h, ah_a
         FROM matches
         WHERE home_team IN ({ph}) OR away_team IN ({ph})
         ORDER BY match_date DESC
@@ -469,7 +551,7 @@ def query_last_n(
     matches_out: List[Dict[str, Any]] = []
 
     for r in rows:
-        div, season, mdate, h_team, a_team, fthg, ftag, ftr, hthg, htag, oh, od, oa, o25, u25, ah = r
+        div, season, mdate, h_team, a_team, fthg, ftag, ftr, hthg, htag, oh, od, oa, o25, u25, ah, ahh, aha = r
         is_home = h_team in team_set
         opponent = a_team if is_home else h_team
         gf = fthg if is_home else ftag
@@ -496,10 +578,19 @@ def query_last_n(
             implied_win = round(100.0 / team_odd, 1)
 
         team_ah = None
+        team_ah_odd = None
+        opp_ah_odd = None
         ah_res = None
+        ah_profit = None
         if ah is not None:
             team_ah = round(ah, 2) if is_home else round(-ah, 2)
+            # Avoid -0.0
+            if team_ah == 0:
+                team_ah = 0.0
+            team_ah_odd = round(ahh, 2) if (is_home and ahh) else (round(aha, 2) if (not is_home and aha) else None)
+            opp_ah_odd = round(aha, 2) if (is_home and aha) else (round(ahh, 2) if (not is_home and ahh) else None)
             ah_res = evaluate_ah(gf, ga, team_ah)
+            ah_profit = calc_ah_profit(ah_res, team_ah_odd or 1.90)
 
         matches_out.append(
             {
@@ -525,7 +616,10 @@ def query_last_n(
                 "bet_won": bet_won,
                 "bet_profit": bet_profit,
                 "team_ah": team_ah,
+                "team_ah_odd": team_ah_odd,
+                "opp_ah_odd": opp_ah_odd,
                 "ah_result": ah_res,
+                "ah_profit": ah_profit,
             }
         )
 
@@ -557,6 +651,18 @@ def _empty_form_summary() -> Dict[str, Any]:
         "dog_unbeaten": 0,
         "over25_count": 0,
         "btts_count": 0,
+        "ah_played": 0,
+        "ah_w": 0,
+        "ah_hw": 0,
+        "ah_p": 0,
+        "ah_hl": 0,
+        "ah_l": 0,
+        "ah_win_count": 0,
+        "ah_loss_count": 0,
+        "ah_win_pct": 0.0,
+        "ah_profit": 0.0,
+        "ah_roi_pct": 0.0,
+        "ah_form": [],
     }
 
 
@@ -585,6 +691,20 @@ def _summarize_form(items: List[Dict[str, Any]]) -> Dict[str, Any]:
     o25 = sum(1 for m in items if (m["gf"] + m["ga"]) >= 3)
     btts = sum(1 for m in items if m["gf"] > 0 and m["ga"] > 0)
 
+    ah_items = [m for m in items if m["ah_result"] is not None]
+    ah_played = len(ah_items)
+    ah_w = sum(1 for m in ah_items if m["ah_result"] == "W")
+    ah_hw = sum(1 for m in ah_items if m["ah_result"] == "HW")
+    ah_p = sum(1 for m in ah_items if m["ah_result"] == "P")
+    ah_hl = sum(1 for m in ah_items if m["ah_result"] == "HL")
+    ah_l = sum(1 for m in ah_items if m["ah_result"] == "L")
+    ah_win_count = ah_w + ah_hw
+    ah_loss_count = ah_l + ah_hl
+    ah_decided = ah_win_count + ah_loss_count
+    ah_win_pct = round(ah_win_count * 100.0 / ah_decided, 1) if ah_decided else 0.0
+    ah_profit_total = round(sum(m["ah_profit"] for m in ah_items if m["ah_profit"] is not None), 2) if ah_played else 0.0
+    ah_roi = round(ah_profit_total * 100.0 / ah_played, 1) if ah_played else 0.0
+
     return {
         "played": n,
         "wins": w,
@@ -609,6 +729,18 @@ def _summarize_form(items: List[Dict[str, Any]]) -> Dict[str, Any]:
         "dog_unbeaten": dog_unbeaten,
         "over25_count": o25,
         "btts_count": btts,
+        "ah_played": ah_played,
+        "ah_w": ah_w,
+        "ah_hw": ah_hw,
+        "ah_p": ah_p,
+        "ah_hl": ah_hl,
+        "ah_l": ah_l,
+        "ah_win_count": ah_win_count,
+        "ah_loss_count": ah_loss_count,
+        "ah_win_pct": ah_win_pct,
+        "ah_profit": ah_profit_total,
+        "ah_roi_pct": ah_roi,
+        "ah_form": [m["ah_result"] for m in ah_items],
     }
 
 
@@ -661,6 +793,15 @@ def enrich_day_matches(
             odds["b365_h"] = fd_hit["b365_h"]
             odds["b365_d"] = fd_hit["b365_d"]
             odds["b365_a"] = fd_hit["b365_a"]
+            if fd_hit.get("ah_line") is not None:
+                odds["fd_ah_line"] = fd_hit["ah_line"]
+                odds["fd_ah_h"] = fd_hit.get("ah_h")
+                odds["fd_ah_a"] = fd_hit.get("ah_a")
+                # Prefer true Asian Handicap (with 0.25/0.75 quarter lines) from football-data.co.uk when available
+                odds["ah_line"] = fd_hit["ah_line"]
+                if fd_hit.get("ah_h") and fd_hit.get("ah_a"):
+                    odds["ah_h"] = fd_hit["ah_h"]
+                    odds["ah_a"] = fd_hit["ah_a"]
             # Prefer Market Avg / Bet365 if ESPN lacked odds
             if not (odds["h"] and odds["d"] and odds["a"]):
                 odds["h"] = fd_hit["avg_h"]

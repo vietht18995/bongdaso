@@ -43,6 +43,19 @@
     return typeof v === "number" && Number.isFinite(v) ? v.toFixed(2) : "—";
   }
 
+  function fmtAhLine(v) {
+    if (typeof v !== "number" || !Number.isFinite(v)) return "—";
+    if (v === 0) return "0";
+    return v > 0 ? `+${v}` : `${v}`;
+  }
+
+  function fmtAhMatchLabel(ahHome) {
+    if (typeof ahHome !== "number" || !Number.isFinite(ahHome)) return "—";
+    if (ahHome === 0) return "Đồng banh (0)";
+    if (ahHome < 0) return `Chủ ${ahHome}`;
+    return `Khách -${ahHome}`;
+  }
+
   function fmtDateVN(isoDate) {
     if (!isoDate || isoDate.length < 10) return isoDate || "—";
     const [y, m, d] = isoDate.slice(0, 10).split("-");
@@ -69,6 +82,44 @@
     return "—";
   }
 
+  function ahDotLetter(res) {
+    if (res === "W") return "T";
+    if (res === "HW") return "½";
+    if (res === "P") return "H";
+    if (res === "HL") return "½";
+    if (res === "L") return "B";
+    return "?";
+  }
+
+  function ahWordVN(res) {
+    if (res === "W") return "Thắng kèo Á";
+    if (res === "HW") return "Thắng nửa kèo Á";
+    if (res === "P") return "Hòa tiền";
+    if (res === "HL") return "Thua nửa kèo Á";
+    if (res === "L") return "Thua kèo Á";
+    return "Không có kèo";
+  }
+
+  function renderAhBadge(res, profit) {
+    if (!res) return `<span class="badge-bet neutral">—</span>`;
+    const pStr = typeof profit === "number" ? ` (${fmtSigned(profit, "u")})` : "";
+    if (res === "W") return `<span class="badge-bet won">✓ Thắng Á${pStr}</span>`;
+    if (res === "HW") return `<span class="badge-bet won">✓ Thắng ½${pStr}</span>`;
+    if (res === "P") return `<span class="badge-bet push">— Hòa tiền</span>`;
+    if (res === "HL") return `<span class="badge-bet lost">✕ Thua ½${pStr}</span>`;
+    return `<span class="badge-bet lost">✕ Thua Á${pStr}</span>`;
+  }
+
+  function renderH2HAhOutcome(item) {
+    const r = item.ah_home_res;
+    if (!r) return `<span class="badge-bet neutral">—</span>`;
+    if (r === "W") return `<span class="badge-bet won">Chủ ăn Á</span>`;
+    if (r === "HW") return `<span class="badge-bet won">Chủ ăn ½</span>`;
+    if (r === "P") return `<span class="badge-bet push">Hòa tiền</span>`;
+    if (r === "HL") return `<span class="badge-bet lost">Khách ăn ½</span>`;
+    return `<span class="badge-bet lost">Khách ăn Á</span>`;
+  }
+
   function initials(name) {
     if (!name) return "?";
     const parts = name.trim().split(/\s+/);
@@ -86,7 +137,6 @@
   function renderMiniForm(last10) {
     const form = (last10 && last10.summary && last10.summary.form) || [];
     if (!form.length) return "";
-    // Show 5 most recent (left = oldest of the 5, right = newest? Keep newest first with tooltip!)
     const recent5 = form.slice(0, 5);
     return `<span class="mini-form" title="5 trận gần nhất (mới nhất bên trái)">${recent5
       .map((r) => `<span class="dot-res res-${r}">${resLetterVN(r)}</span>`)
@@ -154,17 +204,19 @@
     const matches = (day && day.matches) || [];
     const leagueSet = new Set(matches.map((m) => m.league_slug));
     const withOdds = matches.filter((m) => m.odds && m.odds.h).length;
+    const withAh = matches.filter((m) => m.odds && m.odds.ah_line !== null && m.odds.ah_line !== undefined).length;
     const totalHist = db.total_matches ? db.total_matches.toLocaleString("vi-VN") : "—";
     const minY = db.min_date ? db.min_date.slice(0, 4) : "2005";
     const maxD = db.max_date ? fmtDateVN(db.max_date) : "—";
 
-    els.subtitleMeta.textContent = `Cập nhật: ${state.data.generated_at_vn || ""} · Kho lịch sử Châu Âu ${minY}–nay (${totalHist} trận)`;
+    els.subtitleMeta.textContent = `Cập nhật: ${state.data.generated_at_vn || ""} · 1X2 & Kèo Châu Á · Lịch sử ${minY}–nay (${totalHist} trận)`;
 
     els.metaItems.innerHTML = `
       <span class="meta-item">Ngày: <strong>${esc(day ? day.display_date : "—")}</strong></span>
       <span class="meta-item">Trận đấu: <strong class="mono">${matches.length}</strong> (${leagueSet.size} giải)</span>
-      <span class="meta-item">Có tỷ lệ 1X2: <strong class="mono">${withOdds}/${matches.length}</strong></span>
-      <span class="meta-item">Kho dữ liệu lịch sử: <strong class="mono">${totalHist}</strong> trận (từ ${esc(minY)} đến ${esc(maxD)})</span>
+      <span class="meta-item">Châu Âu 1X2: <strong class="mono">${withOdds}/${matches.length}</strong></span>
+      <span class="meta-item">Kèo Châu Á: <strong class="mono">${withAh}/${matches.length}</strong></span>
+      <span class="meta-item">Kho lịch sử: <strong class="mono">${totalHist}</strong> trận (${esc(minY)} → ${esc(maxD)})</span>
     `;
   }
 
@@ -272,6 +324,7 @@
 
     const showScores = m.state !== "pre" && m.home_score !== null && m.away_score !== null;
     const h2hTotal = (m.h2h && m.h2h.summary && m.h2h.summary.total) || 0;
+    const hasAh = o.ah_line !== null && o.ah_line !== undefined;
 
     return `
       <div class="match-row" role="button" tabindex="0" data-match-id="${esc(m.id)}">
@@ -320,6 +373,19 @@
           </div>
         </div>
 
+        <div class="ah-col" title="Kèo Châu Á (Handicap): Chủ ${fmtAhLine(o.ah_line)} (${fmtOdd(o.ah_h)}) vs Khách ${fmtAhLine(hasAh ? -o.ah_line : null)} (${fmtOdd(o.ah_a)})">
+          ${
+            hasAh
+              ? `<div class="ah-line-label">${esc(fmtAhMatchLabel(o.ah_line))}</div>
+                 <div class="ah-odds-pair">
+                   <span>Chủ <strong>${fmtOdd(o.ah_h)}</strong></span>
+                   <span>·</span>
+                   <span>Khách <strong>${fmtOdd(o.ah_a)}</strong></span>
+                 </div>`
+              : `<span style="color:var(--ink-muted)">—</span>`
+          }
+        </div>
+
         <div class="ou-col">
           ${
             o.ou_line
@@ -329,7 +395,7 @@
         </div>
 
         <div class="action-col">
-          <span class="h2h-chip ${h2hTotal === 0 ? "empty" : ""}">${h2hTotal > 0 ? `${h2hTotal} trận H2H` : "Xem 10 trận"}</span>
+          <span class="h2h-chip ${h2hTotal === 0 ? "empty" : ""}">${h2hTotal > 0 ? `${h2hTotal} H2H` : "10 trận"}</span>
         </div>
       </div>
     `;
@@ -347,7 +413,17 @@
       return;
     }
 
-    // Group by league when sortBy === 'league', otherwise show flat list under one header
+    const headerCols = `
+      <div class="col-head-group">
+        <span>1 (Chủ)</span>
+        <span>X (Hòa)</span>
+        <span>2 (Khách)</span>
+      </div>
+      <div class="col-head-single">Kèo Châu Á</div>
+      <div class="col-head-single hide-md">Tài/Xỉu</div>
+      <div class="col-head-single hide-md">Lịch sử</div>
+    `;
+
     if (state.sortBy === "league") {
       const groups = new Map();
       for (const m of matches) {
@@ -372,13 +448,7 @@
                 <span class="league-name">${esc(g.name)}</span>
                 <span class="league-country">· ${esc(g.country)} (${g.items.length})</span>
               </div>
-              <div class="col-head-group">
-                <span>1 (Chủ)</span>
-                <span>X (Hòa)</span>
-                <span>2 (Khách)</span>
-              </div>
-              <div class="col-head-single hide-md">Tài/Xỉu</div>
-              <div class="col-head-single hide-md">Lịch sử</div>
+              ${headerCols}
             </div>
             ${g.items.map(renderMatchRow).join("")}
           </div>
@@ -392,20 +462,13 @@
             <div class="league-title-wrap">
               <span class="league-name">Tất cả trận đấu (${matches.length})</span>
             </div>
-            <div class="col-head-group">
-              <span>1 (Chủ)</span>
-              <span>X (Hòa)</span>
-              <span>2 (Khách)</span>
-            </div>
-            <div class="col-head-single hide-md">Tài/Xỉu</div>
-            <div class="col-head-single hide-md">Lịch sử</div>
+            ${headerCols}
           </div>
           ${matches.map(renderMatchRow).join("")}
         </div>
       `;
     }
 
-    // Bind click/enter
     const matchById = new Map(matches.map((m) => [m.id, m]));
     els.matchesRoot.querySelectorAll(".match-row").forEach((row) => {
       const open = () => {
@@ -446,16 +509,16 @@
     const fav = getFavSide(o);
     const prob = o.prob;
     const showScores = m.state !== "pre" && m.home_score !== null && m.away_score !== null;
+    const hasAh = o.ah_line !== null && o.ah_line !== undefined;
+    const awayAhLine = hasAh ? (o.ah_line === 0 ? 0 : -o.ah_line) : null;
 
     const extras = [];
     if (o.provider) extras.push(`Nguồn kèo: <strong>${esc(o.provider)}</strong>`);
-    if (o.ou_line) extras.push(`Tài/Xỉu ${o.ou_line}: <strong class="mono">${fmtOdd(o.over)} / ${fmtOdd(o.under)}</strong>`);
-    if (o.ah_line !== null && o.ah_line !== undefined) {
-      const sign = o.ah_line > 0 ? "+" : "";
-      extras.push(`Chấp (${sign}${o.ah_line}): <strong class="mono">${fmtOdd(o.ah_h)} / ${fmtOdd(o.ah_a)}</strong>`);
-    }
     if (o.fd_avg_h) {
       extras.push(`TB Châu Âu: <strong class="mono">${fmtOdd(o.fd_avg_h)} · ${fmtOdd(o.fd_avg_d)} · ${fmtOdd(o.fd_avg_a)}</strong>`);
+    }
+    if (o.open_ah_line !== null && o.open_ah_line !== undefined && o.open_ah_line !== o.ah_line) {
+      extras.push(`Kèo Á mở: <strong class="mono">${esc(fmtAhMatchLabel(o.open_ah_line))}</strong>`);
     }
 
     return `
@@ -510,6 +573,50 @@
             : ""
         }
 
+        <div class="hero-markets-grid">
+          <div class="hero-market-box">
+            <div class="hero-market-title">
+              <span>Kèo Châu Á (Handicap)</span>
+              <span class="mono" style="color:var(--brand)">${hasAh ? esc(fmtAhMatchLabel(o.ah_line)) : "Chưa có"}</span>
+            </div>
+            ${
+              hasAh
+                ? `<div class="hero-market-row">
+                    <div class="hero-market-cell ${o.ah_line < 0 ? "is-upper" : ""}">
+                      <span>${esc(m.home_short)} <span class="mono">(${fmtAhLine(o.ah_line)})</span></span>
+                      <strong>${fmtOdd(o.ah_h)} ${moveIndicator(o.ah_h, o.open_ah_h)}</strong>
+                    </div>
+                    <div class="hero-market-cell ${o.ah_line > 0 ? "is-upper" : ""}">
+                      <span>${esc(m.away_short)} <span class="mono">(${fmtAhLine(awayAhLine)})</span></span>
+                      <strong>${fmtOdd(o.ah_a)} ${moveIndicator(o.ah_a, o.open_ah_a)}</strong>
+                    </div>
+                  </div>`
+                : `<div style="font-size:12px;color:var(--ink-muted)">Chưa cập nhật kèo chấp cho trận này</div>`
+            }
+          </div>
+
+          <div class="hero-market-box">
+            <div class="hero-market-title">
+              <span>Tài / Xỉu (Over / Under)</span>
+              <span class="mono">${o.ou_line ? `Mốc ${o.ou_line}` : "Chưa có"}</span>
+            </div>
+            ${
+              o.ou_line
+                ? `<div class="hero-market-row">
+                    <div class="hero-market-cell">
+                      <span>Tài (Over ${o.ou_line})</span>
+                      <strong>${fmtOdd(o.over)}</strong>
+                    </div>
+                    <div class="hero-market-cell">
+                      <span>Xỉu (Under ${o.ou_line})</span>
+                      <strong>${fmtOdd(o.under)}</strong>
+                    </div>
+                  </div>`
+                : `<div style="font-size:12px;color:var(--ink-muted)">Chưa cập nhật kèo Tài/Xỉu</div>`
+            }
+          </div>
+        </div>
+
         ${extras.length ? `<div class="hero-extra-odds">${extras.map((e) => `<span>${e}</span>`).join("")}</div>` : ""}
       </div>
     `;
@@ -548,24 +655,24 @@
     const kpis = `
       <div class="kpi-grid">
         <div class="kpi-box">
-          <div class="kpi-label">${esc(m.home_short)} thắng</div>
-          <div class="kpi-value text-win">${sum.home_wins}/${sum.total}</div>
-          <div class="kpi-sub">Tỷ lệ ${sum.home_win_pct}%</div>
+          <div class="kpi-label">Kết quả (${sum.total} trận)</div>
+          <div class="kpi-value">${sum.home_wins}T - ${sum.draws}H - ${sum.away_wins}B</div>
+          <div class="kpi-sub">${esc(m.home_short)} ${sum.home_win_pct}% · Hòa ${sum.draw_pct}% · ${esc(m.away_short)} ${sum.away_win_pct}%</div>
         </div>
         <div class="kpi-box">
-          <div class="kpi-label">Hòa nhau</div>
-          <div class="kpi-value text-draw">${sum.draws}/${sum.total}</div>
-          <div class="kpi-sub">Tỷ lệ ${sum.draw_pct}%</div>
-        </div>
-        <div class="kpi-box">
-          <div class="kpi-label">${esc(m.away_short)} thắng</div>
-          <div class="kpi-value">${sum.away_wins}/${sum.total}</div>
-          <div class="kpi-sub">Tỷ lệ ${sum.away_win_pct}%</div>
+          <div class="kpi-label">Kèo Châu Á (${esc(m.home_short)})</div>
+          <div class="kpi-value text-win">${sum.ah_total ? `${sum.ah_home_win_pct}%` : "—"}</div>
+          <div class="kpi-sub">Ăn ${sum.ah_home_wins} · Hòa ${sum.ah_pushes} · Thua ${sum.ah_away_wins} (${sum.ah_total} trận có kèo)</div>
         </div>
         <div class="kpi-box">
           <div class="kpi-label">Cửa trên thắng kèo</div>
           <div class="kpi-value">${sum.fav_total ? `${sum.fav_win_pct}%` : "—"}</div>
-          <div class="kpi-sub">${sum.fav_won}/${sum.fav_total} trận · TB ${sum.avg_goals} bàn · Tài 2.5: ${sum.over25_pct}%</div>
+          <div class="kpi-sub">1X2: ${sum.fav_won}/${sum.fav_total} · Châu Á: ${sum.ah_upper_wins}/${sum.ah_upper_total} (${sum.ah_upper_win_pct}%)</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-label">Bàn thắng &amp; Tài/Xỉu</div>
+          <div class="kpi-value">${sum.avg_goals} <span style="font-size:12px;font-weight:600;color:var(--ink-muted)">bàn/trận</span></div>
+          <div class="kpi-sub">Tài 2.5: ${sum.over25_count}/${sum.total} (${sum.over25_pct}%) · BTTS: ${sum.btts_pct}%</div>
         </div>
       </div>
 
@@ -579,14 +686,13 @@
     const rowsHtml = list
       .map((item) => {
         const htStr = item.hthg !== null && item.htag !== null ? ` <span style="color:var(--ink-muted);font-size:11px">(${item.hthg}-${item.htag})</span>` : "";
-        let favBadge = `<span class="badge-bet neutral">—</span>`;
-        if (item.fav_won === true) {
-          favBadge = `<span class="badge-bet won">✓ Cửa trên</span>`;
-        } else if (item.fav_won === false) {
-          favBadge = `<span class="badge-bet lost">✕ Bất ngờ</span>`;
-        }
+        const hasAh = item.ah_line !== null && item.ah_line !== undefined;
+        const ahInfo = hasAh
+          ? `<div class="mono" style="font-weight:700">${fmtAhLine(item.ah_line)}</div>
+             <div class="mono" style="font-size:11px;color:var(--ink-muted)">${fmtOdd(item.ah_h)} / ${fmtOdd(item.ah_a)}</div>`
+          : `<span style="color:var(--ink-muted)">—</span>`;
 
-        const winnerSide = item.ftr; // H, D, A
+        const winnerSide = item.ftr;
         return `
           <tr>
             <td class="mono" style="white-space:nowrap">
@@ -606,7 +712,8 @@
               <span class="odd-pill ${winnerSide === "D" ? "hit" : ""}">${fmtOdd(item.odd_d)}</span>
               <span class="odd-pill ${winnerSide === "A" ? "hit" : ""}">${fmtOdd(item.odd_a)}</span>
             </td>
-            <td class="cell-center">${favBadge}</td>
+            <td class="cell-center" style="white-space:nowrap">${ahInfo}</td>
+            <td class="cell-center">${renderH2HAhOutcome(item)}</td>
           </tr>
         `;
       })
@@ -622,8 +729,9 @@
               <th>Ngày / Giải</th>
               <th>Trận đấu</th>
               <th class="cell-center">Tỉ số (H1)</th>
-              <th class="cell-center">Tỷ lệ 1 - X - 2</th>
-              <th class="cell-center">Kèo Châu Âu</th>
+              <th class="cell-center">Châu Âu 1-X-2</th>
+              <th class="cell-center">Kèo Châu Á (Chủ)</th>
+              <th class="cell-center">KQ Kèo Á</th>
             </tr>
           </thead>
           <tbody>${rowsHtml}</tbody>
@@ -645,26 +753,34 @@
       `;
     }
 
-    const profitClass = sum.bet_profit > 0 ? "text-win" : sum.bet_profit < 0 ? "text-loss" : "";
+    const profit1x2Class = sum.bet_profit > 0 ? "text-win" : sum.bet_profit < 0 ? "text-loss" : "";
+    const profitAhClass = sum.ah_profit > 0 ? "text-win" : sum.ah_profit < 0 ? "text-loss" : "";
+
     const formBadges = (sum.form || [])
       .map((r) => `<span class="dot-res res-${r}" title="${resWordVN(r)}">${resLetterVN(r)}</span>`)
+      .join("");
+
+    const ahFormBadges = (sum.ah_form || [])
+      .map((r) => `<span class="dot-res res-${r}" title="${ahWordVN(r)}">${ahDotLetter(r)}</span>`)
       .join("");
 
     const kpis = `
       <div class="kpi-grid">
         <div class="kpi-box">
           <div class="kpi-label">Phong độ ${sum.played} trận</div>
-          <div class="kpi-value">${sum.wins}T - ${sum.draws}H - ${sum.losses}B</div>
+          <div class="kpi-value">${sum.wins}T - ${sum.draws}H - ${sum.losses}B <span style="font-size:12px;font-weight:600;color:var(--win)">(${sum.win_pct}%)</span></div>
           <div class="form-strip-lg">${formBadges}</div>
-        </div>
-        <div class="kpi-box">
-          <div class="kpi-label">Tỉ lệ thắng trận</div>
-          <div class="kpi-value text-win">${sum.win_pct}%</div>
           <div class="kpi-sub">Bất bại ${sum.unbeaten_pct}% · Bàn ${sum.gf}-${sum.ga} (${sum.gd >= 0 ? "+" : ""}${sum.gd})</div>
         </div>
         <div class="kpi-box">
-          <div class="kpi-label">Cược 1X2 theo đội này</div>
-          <div class="kpi-value ${profitClass}">${fmtSigned(sum.bet_profit, "u")}</div>
+          <div class="kpi-label">Kèo Châu Á (${sum.ah_played} trận)</div>
+          <div class="kpi-value ${profitAhClass}">${sum.ah_played ? `${sum.ah_win_pct}%` : "—"} <span style="font-size:12px;font-weight:700">(${fmtSigned(sum.ah_profit, "u")})</span></div>
+          <div class="form-strip-lg">${ahFormBadges}</div>
+          <div class="kpi-sub">Ăn ${sum.ah_win_count} (${sum.ah_w} đủ/${sum.ah_hw} ½) · Hòa ${sum.ah_p} · Thua ${sum.ah_loss_count} · ROI ${fmtSigned(sum.ah_roi_pct, "%")}</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-label">Cược Châu Âu 1X2</div>
+          <div class="kpi-value ${profit1x2Class}">${fmtSigned(sum.bet_profit, "u")}</div>
           <div class="kpi-sub">Thắng ${sum.bet_won}/${sum.bet_total} kèo · ROI ${fmtSigned(sum.bet_roi_pct, "%")} · Odd TB ${fmtOdd(sum.avg_odd)}</div>
         </div>
         <div class="kpi-box">
@@ -682,21 +798,26 @@
           : `<span class="venue-tag">Khách</span>`;
         const roleTag =
           item.role === "fav"
-            ? `<span class="role-tag role-fav">Cửa trên</span>`
+            ? `<span class="role-tag role-fav">Trên</span>`
             : item.role === "dog"
-            ? `<span class="role-tag role-dog">Cửa dưới</span>`
+            ? `<span class="role-tag role-dog">Dưới</span>`
             : "";
 
-        let betCell = `<span class="badge-bet neutral">Không kèo</span>`;
+        let bet1x2Cell = `<span class="badge-bet neutral">—</span>`;
         if (item.team_odd) {
           if (item.bet_won) {
-            betCell = `<span class="badge-bet won">✓ Thắng (${fmtSigned(item.bet_profit, "u")})</span>`;
+            bet1x2Cell = `<span class="badge-bet won">✓ Thắng (${fmtSigned(item.bet_profit, "u")})</span>`;
           } else {
-            betCell = `<span class="badge-bet lost">✕ Thua (-1.00u)</span>`;
+            bet1x2Cell = `<span class="badge-bet lost">✕ Thua (-1.00u)</span>`;
           }
         }
 
-        const winSide = item.ftr;
+        const hasAh = item.team_ah !== null && item.team_ah !== undefined;
+        const ahLineCell = hasAh
+          ? `<div class="mono" style="font-weight:700">${fmtAhLine(item.team_ah)}</div>
+             <div class="mono" style="font-size:11px;color:var(--ink-muted)">@ ${fmtOdd(item.team_ah_odd)}</div>`
+          : `<span style="color:var(--ink-muted)">—</span>`;
+
         return `
           <tr>
             <td class="mono" style="white-space:nowrap">
@@ -705,20 +826,15 @@
             </td>
             <td>${venueHtml}<strong>${esc(item.opponent)}</strong></td>
             <td class="cell-center" style="white-space:nowrap">
-              <span class="dot-res res-${item.result}" style="display:inline-grid;margin-right:6px">${resLetterVN(item.result)}</span>
+              <span class="dot-res res-${item.result}" style="display:inline-grid;margin-right:5px">${resLetterVN(item.result)}</span>
               <span class="mono"><strong>${item.gf} - ${item.ga}</strong></span>
             </td>
             <td class="cell-center" style="white-space:nowrap">
-              <span class="odd-pill ${winSide === "H" ? "hit" : ""}">${fmtOdd(item.odd_h)}</span>
-              <span class="odd-pill ${winSide === "D" ? "hit" : ""}">${fmtOdd(item.odd_d)}</span>
-              <span class="odd-pill ${winSide === "A" ? "hit" : ""}">${fmtOdd(item.odd_a)}</span>
+              <div><span class="mono" style="font-weight:700">${fmtOdd(item.team_odd)}</span>${roleTag}</div>
+              <div style="margin-top:3px">${bet1x2Cell}</div>
             </td>
-            <td class="cell-center" style="white-space:nowrap">
-              <span class="mono" style="font-weight:700">${fmtOdd(item.team_odd)}</span>
-              ${item.implied_win_pct ? `<span style="font-size:11px;color:var(--ink-muted)"> (${item.implied_win_pct}%)</span>` : ""}
-              <div>${roleTag}</div>
-            </td>
-            <td class="cell-center">${betCell}</td>
+            <td class="cell-center" style="white-space:nowrap">${ahLineCell}</td>
+            <td class="cell-center">${renderAhBadge(item.ah_result, item.ah_profit)}</td>
           </tr>
         `;
       })
@@ -732,10 +848,10 @@
             <tr>
               <th>Ngày / Giải</th>
               <th>Đối thủ</th>
-              <th class="cell-center">KQ &amp; Tỉ số</th>
-              <th class="cell-center">1X2 trận đó</th>
-              <th class="cell-center">Odd đội này</th>
-              <th class="cell-center">Thắng kèo 1X2?</th>
+              <th class="cell-center">Tỉ số</th>
+              <th class="cell-center">Châu Âu 1X2</th>
+              <th class="cell-center">Kèo Châu Á</th>
+              <th class="cell-center">KQ Kèo Á</th>
             </tr>
           </thead>
           <tbody>${rowsHtml}</tbody>
@@ -750,11 +866,13 @@
 
     const rows = [
       ["Thành tích 10 trận", `${hs.wins || 0}T - ${hs.draws || 0}H - ${hs.losses || 0}B`, `${as.wins || 0}T - ${as.draws || 0}H - ${as.losses || 0}B`],
-      ["Tỉ lệ thắng", `${hs.win_pct || 0}%`, `${as.win_pct || 0}%`],
+      ["Tỉ lệ thắng trận", `${hs.win_pct || 0}%`, `${as.win_pct || 0}%`],
       ["Tỉ lệ bất bại (T+H)", `${hs.unbeaten_pct || 0}%`, `${as.unbeaten_pct || 0}%`],
       ["Bàn thắng / Bàn thua", `${hs.gf || 0} / ${hs.ga || 0}`, `${as.gf || 0} / ${as.ga || 0}`],
-      ["Lãi/Lỗ kèo Châu Âu 1X2", fmtSigned(hs.bet_profit || 0, "u"), fmtSigned(as.bet_profit || 0, "u")],
-      ["ROI cược 1X2 (10 trận)", fmtSigned(hs.bet_roi_pct || 0, "%"), fmtSigned(as.bet_roi_pct || 0, "%")],
+      ["Kèo Châu Á (Ăn-Hòa-Thua)", `${hs.ah_win_count || 0} - ${hs.ah_p || 0} - ${hs.ah_loss_count || 0}`, `${as.ah_win_count || 0} - ${as.ah_p || 0} - ${as.ah_loss_count || 0}`],
+      ["Tỉ lệ thắng kèo Châu Á", `${hs.ah_win_pct || 0}%`, `${as.ah_win_pct || 0}%`],
+      ["Lãi/Lỗ kèo Châu Á (ROI)", `${fmtSigned(hs.ah_profit || 0, "u")} (${fmtSigned(hs.ah_roi_pct || 0, "%")})`, `${fmtSigned(as.ah_profit || 0, "u")} (${fmtSigned(as.ah_roi_pct || 0, "%")})`],
+      ["Lãi/Lỗ kèo Châu Âu 1X2", `${fmtSigned(hs.bet_profit || 0, "u")} (${fmtSigned(hs.bet_roi_pct || 0, "%")})`, `${fmtSigned(as.bet_profit || 0, "u")} (${fmtSigned(as.bet_roi_pct || 0, "%")})`],
       ["Thắng khi là Cửa trên", `${hs.fav_won || 0}/${hs.fav_played || 0} (${hs.fav_win_pct || 0}%)`, `${as.fav_won || 0}/${as.fav_played || 0} (${as.fav_win_pct || 0}%)`],
       ["Trận Tài 2.5 bàn", `${hs.over25_count || 0}/${hs.played || 0}`, `${as.over25_count || 0}/${as.played || 0}`],
       ["Cả 2 đội ghi bàn (BTTS)", `${hs.btts_count || 0}/${hs.played || 0}`, `${as.btts_count || 0}/${as.played || 0}`],
