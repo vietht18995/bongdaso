@@ -1,5 +1,6 @@
 # Local caches & SQLite database (auto-built from football-data.co.uk)
 data/csv_cache/
+data/espn_results_cache/
 data/history.sqlite
 data/history.sqlite-wal
 data/history.sqlite-shm

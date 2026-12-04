@@ -1,37 +1,26 @@
 # Bóng Đá Số Châu Âu (`/updatebds`)
 
-Hệ thống tự động cập nhật **lịch thi đấu bóng đá Châu Âu hôm nay**, **tỷ lệ cược Châu Âu (1X2 Decimal)**, **lịch sử đối đầu từ năm 2005 đến nay** và **thống kê 10 trận gần nhất kèm tỷ lệ thắng thua kèo**.
+Hệ thống tự động cập nhật **lịch thi đấu bóng đá Châu Âu hôm nay**, **tỷ lệ cược Châu Âu (1X2)**, **Kèo Châu Á 3 độ**, **tỉ số trực tiếp Live**, **đội hình xuất phát trước trận ~45 phút**, **lịch sử đối đầu từ năm 2005**, **10 trận gần nhất** và **Kết quả 10 ngày gần nhất**.
 
 ## Xem Online
 
-Trang web tĩnh được xuất bản trực tiếp qua GitHub Pages:
 👉 **https://vietht18995.github.io/bongdaso/**
 
 ## Tính năng chính
 
-1. **Lịch thi đấu & Tỷ lệ cược Châu Âu (1X2)**
-   - Bao phủ các giải hàng đầu Châu Âu: Champions League, Europa League, Conference League, Premier League, La Liga, Bundesliga, Serie A, Ligue 1, Eredivisie, Primeira Liga, Jupiler Pro League, Süper Lig, Scottish Premiership, Super League Greece cùng các giải hạng Nhì/Ba (Championship, La Liga 2, 2. Bundesliga, Serie B, Ligue 2, League One/Two).
-   - Hiển thị giờ thi đấu theo **Giờ Việt Nam (GMT+7)**, tỷ lệ Châu Âu `1 - X - 2`, biến động kèo so với kèo mở, xác suất ngụ ý (%) và Tài/Xỉu.
-2. **Lịch sử đối đầu từ năm 2005 (H2H)**
-   - Dữ liệu tổng hợp từ mùa giải `2005/06` đến mùa giải hiện tại (~146.000+ trận đấu Châu Âu) từ `football-data.co.uk`.
-   - Hiển thị đầy đủ tỷ số (FT & H1), tỷ lệ cược Châu Âu 1X2 lúc đó, lọc riêng cùng sân nhà/khách, và thống kê tỷ lệ cửa trên thắng kèo.
-3. **10 trận gần nhất & Tỷ lệ thắng thua kèo**
-   - Lịch sử 10 trận gần nhất cho cả đội nhà và đội khách.
-   - Đánh giá rõ từng trận: Kết quả (`T`/`H`/`B`), tỷ lệ Châu Âu trận đó, vai trò (`Cửa trên`/`Cửa dưới`), **có thắng kèo 1X2 hay không**, cùng tổng kết **tỷ lệ thắng (%)** và **lãi/lỗ (ROI)**.
+1. **Lịch thi đấu, Tỷ lệ Châu Âu (1X2) & Kèo Châu Á 3 độ**
+   - Bao phủ 22 giải Châu Âu (Cúp C1/C2/C3, Top 5 giải VĐQG, Hà Lan, Bồ Đào Nha, Bỉ, Thổ Nhĩ Kỳ, Hy Lạp, Scotland và các giải hạng Nhì/Ba).
+   - **Kèo Châu Á 3 độ** cho từng trận: từ mức chấp thấp **Ăn ít** → **Kèo chính (ăn đủ)** → chấp sâu **Ăn cao** (vd: `-0.25 / -0.50 / -0.75`).
+2. **Tỉ số trực tiếp Live & Đội hình xuất phát (~45–60p trước trận)**
+   - Tự động đồng bộ tỉ số Live (`● LIVE 64'`, `HT`, `FT`) trực tiếp từ trình duyệt mỗi 45 giây (hoặc bấm **Cập nhật Live**).
+   - Bấm vào bất kỳ trận đấu nào → tab **Đội hình & Diễn biến** để xem sơ đồ chiến thuật, 11 cầu thủ đá chính, dự bị, diễn biến bàn thắng/thẻ phạt và thống kê trận đấu.
+3. **Lịch sử đối đầu từ năm 2005 (H2H) & 10 trận gần nhất**
+   - Kho lịch sử 22 mùa giải Châu Âu (`2005/06` → hiện tại, ~146.000+ trận) từ `football-data.co.uk`.
+   - Thống kê đầy đủ tỷ lệ thắng trận, thắng kèo 1X2, thắng kèo Châu Á (ăn đủ / ăn nửa / hòa tiền / thua) và lãi/lỗ ROI.
+4. **Kết quả 10 ngày gần nhất**
+   - Tab **KQ 10 ngày** lưu toàn bộ kết quả các lượt trận Châu Âu trong 10 ngày gần nhất kèm cửa 1X2 ăn, kết quả Kèo Châu Á và bấm xem lại được đội hình + bàn thắng từng trận.
 
-## Cách cập nhật dữ liệu
+## Tự động cập nhật
 
-### 1. Dùng skill `/updatebds`
-Gõ `/updatebds` trong cuộc trò chuyện — trợ lý sẽ tự động cập nhật dữ liệu lịch sử mùa hiện tại, lấy lịch đấu & tỷ lệ cược mới nhất, build lại dữ liệu web và push lên GitHub Pages.
-
-### 2. Chạy thủ công bằng dòng lệnh
-```bash
-# Cập nhật lịch đấu hôm nay + ngày mai & làm mới dữ liệu mùa hiện tại
-python3 scripts/update_bds.py
-
-# Xây dựng lại toàn bộ kho lịch sử từ năm 2005 (nếu cần)
-python3 scripts/build_history.py --force
-```
-
-### 3. Tự động cập nhật hằng ngày trên GitHub Actions
-Workflow [`.github/workflows/update-daily.yml`](.github/workflows/update-daily.yml) tự động chạy vào lúc **09:00 sáng (GMT+7)** hằng ngày (`0 2 * * *` UTC), cập nhật đầy đủ tỷ lệ **Châu Âu (1X2)** + **Kèo Châu Á (Handicap)** và đẩy thẳng lên GitHub Pages, đồng thời hỗ trợ bấm **Run workflow** thủ công bất cứ lúc nào ngay trên GitHub.
+- **Hằng ngày lúc 09:00 sáng (GMT+7)**: Workflow [`.github/workflows/update-daily.yml`](.github/workflows/update-daily.yml) tự chạy trên GitHub Actions và xuất bản lên GitHub Pages.
+- **Cập nhật thủ công**: Gõ `/updatebds` trong chat, hoặc chạy `python3 scripts/update_bds.py`, hoặc bấm **Run workflow** trên GitHub Actions.

@@ -14,6 +14,7 @@ import argparse
 import csv
 import io
 import json
+import math
 import sqlite3
 import sys
 import urllib.request
@@ -31,6 +32,7 @@ from team_names import TeamResolver, normalize_basic  # noqa: E402
 BASE_DIR = SCRIPT_DIR.parent
 DOCS_DIR = BASE_DIR / "docs"
 DOCS_DATA_DIR = DOCS_DIR / "data"
+RESULTS_CACHE_DIR = BASE_DIR / "data" / "espn_results_cache"
 
 VN_TZ = timezone(timedelta(hours=7))
 
@@ -744,6 +746,152 @@ def _summarize_form(items: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
+def _poisson_pmf(lam: float, k: int) -> float:
+    return math.exp(-lam) * (lam ** k) / math.factorial(k)
+
+
+def _goal_diff_probs(lam_h: float, lam_a: float, max_g: int = 10) -> Dict[int, float]:
+    ph = [_poisson_pmf(lam_h, i) for i in range(max_g + 1)]
+    pa = [_poisson_pmf(lam_a, j) for j in range(max_g + 1)]
+    diffs: Dict[int, float] = {}
+    for i in range(max_g + 1):
+        for j in range(max_g + 1):
+            d = i - j
+            diffs[d] = diffs.get(d, 0.0) + ph[i] * pa[j]
+    return diffs
+
+
+def _ah_fair_prob_home(diffs: Dict[int, float], line: float) -> Tuple[Optional[float], Optional[float]]:
+    pw = phw = pp = phl = pl = 0.0
+    for d, p in diffs.items():
+        x = d + line
+        if x > 0.25 + 1e-9:
+            pw += p
+        elif abs(x - 0.25) < 1e-6:
+            phw += p
+        elif abs(x) < 1e-6:
+            pp += p
+        elif abs(x + 0.25) < 1e-6:
+            phl += p
+        else:
+            pl += p
+    num_h = pw + 0.5 * phw
+    num_a = pl + 0.5 * phl
+    if num_h <= 1e-6 or num_a <= 1e-6:
+        return None, None
+    return num_h / (num_h + num_a), num_a / (num_h + num_a)
+
+
+def _logit(p: float) -> float:
+    p = max(1e-4, min(1.0 - 1e-4, p))
+    return math.log(p / (1.0 - p))
+
+
+def _inv_logit(z: float) -> float:
+    return 1.0 / (1.0 + math.exp(-z))
+
+
+def _fit_lambdas(
+    odd_h: float,
+    odd_d: float,
+    odd_a: float,
+    ou_line: Optional[float] = None,
+    over: Optional[float] = None,
+    under: Optional[float] = None,
+) -> Tuple[float, float]:
+    inv_h, inv_d, inv_a = 1.0 / odd_h, 1.0 / odd_d, 1.0 / odd_a
+    s = inv_h + inv_d + inv_a
+    th, td, ta = inv_h / s, inv_d / s, inv_a / s
+    tot = 2.65
+    if ou_line and over and under and over > 1 and under > 1:
+        p_over = (1.0 / over) / ((1.0 / over) + (1.0 / under))
+        tot = max(1.4, min(4.8, float(ou_line) + (p_over - 0.5) * 2.2))
+
+    best = (tot * 0.5, tot * 0.5)
+    best_err = 1e9
+    for r_i in range(8, 93, 2):
+        r = r_i / 100.0
+        for mult in (0.85, 0.95, 1.0, 1.05, 1.15):
+            t = tot * mult
+            lh, la = t * r, t * (1.0 - r)
+            diffs = _goal_diff_probs(lh, la, 9)
+            ph = sum(p for d, p in diffs.items() if d > 0)
+            pd = diffs.get(0, 0.0)
+            pa = sum(p for d, p in diffs.items() if d < 0)
+            err = (ph - th) ** 2 + (pa - ta) ** 2 + 0.5 * (pd - td) ** 2 + 0.01 * ((lh + la) - tot) ** 2
+            if err < best_err:
+                best_err = err
+                best = (lh, la)
+    return best
+
+
+def build_3_ah_lines(o: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """
+    Build a 3-degree Asian Handicap ladder (low / main / high) calibrated to live 1X2 + O/U + main AH.
+    Ordered from easier handicap for the favorite ('low' = ăn ít) -> balanced main line ('main' = ăn đủ)
+    -> deeper handicap ('high' = ăn cao).
+    """
+    h, d, a = o.get("h"), o.get("d"), o.get("a")
+    ah = o.get("ah_line")
+    ah_h, ah_a = o.get("ah_h"), o.get("ah_a")
+    if not (h and d and a and h > 1 and d > 1 and a > 1):
+        return []
+
+    lh, la = _fit_lambdas(h, d, a, o.get("ou_line"), o.get("over"), o.get("under"))
+    diffs = _goal_diff_probs(lh, la, 10)
+    overround = ((1.0 / ah_h) + (1.0 / ah_a)) if (ah_h and ah_a and ah_h > 1 and ah_a > 1) else 1.06
+    overround = max(1.02, min(1.12, overround))
+
+    bias = 0.0
+    if ah is not None and ah_h and ah_a and ah_h > 1 and ah_a > 1:
+        p0_h, _ = _ah_fair_prob_home(diffs, ah)
+        if p0_h:
+            mkt_p_h = (1.0 / ah_h) / ((1.0 / ah_h) + (1.0 / ah_a))
+            bias = _logit(mkt_p_h) - _logit(p0_h)
+        cand_lines = [round(ah + k * 0.25, 2) for k in range(-3, 4)]
+    else:
+        cand_lines = [round(k * 0.25, 2) for k in range(-12, 13)]
+
+    best_center = ah if ah is not None else 0.0
+    best_dist = 999.0
+    for c in cand_lines:
+        ph, _ = _ah_fair_prob_home(diffs, c)
+        if ph:
+            ph_cal = _inv_logit(_logit(ph) + bias)
+            dist = abs(ph_cal - 0.5)
+            if dist < best_dist:
+                best_dist = dist
+                best_center = c
+    if abs(best_center) < 1e-6:
+        best_center = 0.0
+
+    # Favorite direction: Home favored if h <= a else Away favored
+    home_fav = h <= a
+    if home_fav:
+        specs = [(best_center + 0.25, "low"), (best_center, "main"), (best_center - 0.25, "high")]
+    else:
+        specs = [(best_center - 0.25, "low"), (best_center, "main"), (best_center + 0.25, "high")]
+
+    out: List[Dict[str, Any]] = []
+    for ln, tier in specs:
+        ln = round(ln, 2)
+        if abs(ln) < 1e-6:
+            ln = 0.0
+        is_live = ah is not None and abs(ln - ah) < 1e-6 and bool(ah_h and ah_a)
+        if is_live:
+            oh, oa = round(float(ah_h), 2), round(float(ah_a), 2)
+        else:
+            ph, _ = _ah_fair_prob_home(diffs, ln)
+            if not ph:
+                continue
+            ph_cal = _inv_logit(_logit(ph) + bias)
+            pa_cal = 1.0 - ph_cal
+            oh = round(max(1.05, 1.0 / (ph_cal * overround)), 2)
+            oa = round(max(1.05, 1.0 / (pa_cal * overround)), 2)
+        out.append({"line": ln, "tier": tier, "h": oh, "a": oa, "is_live": is_live})
+    return out
+
+
 def enrich_day_matches(
     date_dt: datetime,
     conn: sqlite3.Connection,
@@ -814,6 +962,13 @@ def enrich_day_matches(
                 odds["under"] = fd_hit["u25"]
 
         odds["prob"] = implied_probabilities(odds.get("h"), odds.get("d"), odds.get("a"))
+        odds["ah_lines"] = build_3_ah_lines(odds)
+        # If ah_line was missing but we derived balanced main line from 1X2, populate it
+        if odds.get("ah_line") is None and odds["ah_lines"]:
+            main_ln = next((x for x in odds["ah_lines"] if x["tier"] == "main"), odds["ah_lines"][0])
+            odds["ah_line"] = main_ln["line"]
+            odds["ah_h"] = main_ln["h"]
+            odds["ah_a"] = main_ln["a"]
 
         h2h = query_h2h(conn, home_aliases, away_aliases)
         home_last10 = query_last_n(conn, home_aliases, limit=10)
@@ -829,12 +984,246 @@ def enrich_day_matches(
     return enriched
 
 
+def _lookup_db_match_odds(
+    conn: sqlite3.Connection,
+    date_iso: str,
+    home_aliases: List[str],
+    away_aliases: List[str],
+) -> Optional[Dict[str, Any]]:
+    if not home_aliases or not away_aliases:
+        return None
+    ph_h = ",".join("?" for _ in home_aliases)
+    ph_a = ",".join("?" for _ in away_aliases)
+    # Match exact date or +/- 1 day for UTC vs local date differences
+    d_dt = datetime.strptime(date_iso, "%Y-%m-%d")
+    d_min = (d_dt - timedelta(days=1)).strftime("%Y-%m-%d")
+    d_max = (d_dt + timedelta(days=1)).strftime("%Y-%m-%d")
+    sql = f"""
+        SELECT odd_h, odd_d, odd_a, ah_line, ah_h, ah_a, over_25, under_25
+        FROM matches
+        WHERE home_team IN ({ph_h}) AND away_team IN ({ph_a})
+          AND match_date BETWEEN ? AND ?
+        ORDER BY ABS(julianday(match_date) - julianday(?)) ASC
+        LIMIT 1
+    """
+    row = conn.execute(sql, home_aliases + away_aliases + [d_min, d_max, date_iso]).fetchone()
+    if not row:
+        return None
+    oh, od, oa, ah, ahh, aha, o25, u25 = row
+    return {
+        "h": round(oh, 2) if oh else None,
+        "d": round(od, 2) if od else None,
+        "a": round(oa, 2) if oa else None,
+        "ah_line": ah,
+        "ah_h": round(ahh, 2) if ahh else None,
+        "ah_a": round(aha, 2) if aha else None,
+        "o25": round(o25, 2) if o25 else None,
+        "u25": round(u25, 2) if u25 else None,
+    }
+
+
+ODDS_SNAPSHOTS_PATH = DOCS_DATA_DIR / "odds_snapshots.json"
+
+
+def load_odds_snapshots() -> Dict[str, Dict[str, Any]]:
+    snaps: Dict[str, Dict[str, Any]] = {}
+    if ODDS_SNAPSHOTS_PATH.exists():
+        try:
+            snaps.update(json.loads(ODDS_SNAPSHOTS_PATH.read_text(encoding="utf-8")))
+        except Exception:
+            pass
+    # Also harvest any odds from the existing docs/data/today.json before overwriting
+    prev_today = DOCS_DATA_DIR / "today.json"
+    if prev_today.exists():
+        try:
+            prev = json.loads(prev_today.read_text(encoding="utf-8"))
+            for d in prev.get("days", []):
+                for m in d.get("matches", []):
+                    o = m.get("odds") or {}
+                    if o.get("h") and o.get("d") and o.get("a"):
+                        snaps[str(m["id"])] = {
+                            "date": m.get("date_utc") or d.get("key") or "",
+                            "h": o.get("h"),
+                            "d": o.get("d"),
+                            "a": o.get("a"),
+                            "ah_line": o.get("ah_line"),
+                            "ah_h": o.get("ah_h"),
+                            "ah_a": o.get("ah_a"),
+                            "ou_line": o.get("ou_line"),
+                            "over": o.get("over"),
+                            "under": o.get("under"),
+                            "provider": o.get("provider"),
+                        }
+        except Exception:
+            pass
+    return snaps
+
+
+def save_odds_snapshots(snaps: Dict[str, Dict[str, Any]], cutoff_date: str) -> None:
+    # Keep rolling ~20 days of snapshots so file stays compact (~20 KB)
+    pruned = {k: v for k, v in snaps.items() if (v.get("date") or "9999-99-99") >= cutoff_date}
+    DOCS_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    ODDS_SNAPSHOTS_PATH.write_text(json.dumps(pruned, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+
+def fetch_recent_results_10d(
+    base_date: datetime,
+    conn: sqlite3.Connection,
+    resolver: TeamResolver,
+    odds_snapshots: Dict[str, Dict[str, Any]],
+    result_days: int = 10,
+) -> List[Dict[str, Any]]:
+    """
+    Fetch finished European matches across the last `result_days` days (base_date - 1 .. base_date - result_days),
+    supplemented with saved pre-match closing odds snapshots and historical closing odds from history.sqlite.
+    Completed days older than 2 days are cached locally in data/espn_results_cache/.
+    """
+    RESULTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    days_out: List[Dict[str, Any]] = []
+
+    for offset in range(1, result_days + 1):
+        dt = base_date - timedelta(days=offset)
+        date_iso = dt.strftime("%Y-%m-%d")
+        date_yyyymmdd = dt.strftime("%Y%m%d")
+        cache_file = RESULTS_CACHE_DIR / f"{date_yyyymmdd}.json"
+
+        raw_matches: Optional[List[Dict[str, Any]]] = None
+        if offset >= 3 and cache_file.exists():
+            try:
+                raw_matches = json.loads(cache_file.read_text(encoding="utf-8"))
+            except Exception:
+                raw_matches = None
+
+        if raw_matches is None:
+            fetched: List[Dict[str, Any]] = []
+            with ThreadPoolExecutor(max_workers=12) as ex:
+                futs = {ex.submit(fetch_espn_scoreboard, lg, date_yyyymmdd): lg for lg in ESPN_LEAGUES}
+                for fut in as_completed(futs):
+                    fetched.extend(fut.result())
+            # Deduplicate & keep finished (or in-progress) matches
+            seen = set()
+            raw_matches = []
+            for m in fetched:
+                if m["id"] not in seen and m.get("state") in ("post", "in"):
+                    seen.add(m["id"])
+                    raw_matches.append(m)
+            raw_matches.sort(key=lambda m: (m["tier"], m["league_name"], m["ts_ms"], m["home_name"]))
+            if offset >= 3:
+                try:
+                    cache_file.write_text(json.dumps(raw_matches, ensure_ascii=False), encoding="utf-8")
+                except Exception:
+                    pass
+
+        day_items: List[Dict[str, Any]] = []
+        for m in raw_matches:
+            hs = m.get("home_score")
+            as_ = m.get("away_score")
+            if hs is None or as_ is None:
+                continue
+
+            o = dict(m.get("odds") or {})
+            home_aliases = resolver.resolve(m["home_name"], m["league_slug"])
+            away_aliases = resolver.resolve(m["away_name"], m["league_slug"])
+
+            # 1. Fill from saved pre-match odds snapshot (covers matches before football-data weekly CSV release)
+            snap = odds_snapshots.get(str(m["id"]))
+            if snap:
+                if not (o.get("h") and o.get("d") and o.get("a")) and snap.get("h"):
+                    o["h"] = snap["h"]
+                    o["d"] = snap["d"]
+                    o["a"] = snap["a"]
+                    o["provider"] = snap.get("provider") or o.get("provider")
+                if o.get("ah_line") is None and snap.get("ah_line") is not None:
+                    o["ah_line"] = snap["ah_line"]
+                    o["ah_h"] = snap.get("ah_h")
+                    o["ah_a"] = snap.get("ah_a")
+                if not o.get("over") and snap.get("over"):
+                    o["ou_line"] = snap.get("ou_line")
+                    o["over"] = snap.get("over")
+                    o["under"] = snap.get("under")
+
+            # 2. Fill missing closing odds from history.sqlite (preferred for older finished days)
+            if not (o.get("h") and o.get("d") and o.get("a")) or o.get("ah_line") is None:
+                db_o = _lookup_db_match_odds(conn, date_iso, home_aliases, away_aliases)
+                if db_o:
+                    if not (o.get("h") and o.get("d") and o.get("a")) and db_o.get("h"):
+                        o["h"] = db_o["h"]
+                        o["d"] = db_o["d"]
+                        o["a"] = db_o["a"]
+                        o["provider"] = "Market Avg (EU)"
+                    if db_o.get("ah_line") is not None:
+                        o["ah_line"] = db_o["ah_line"]
+                        o["ah_h"] = db_o.get("ah_h") or o.get("ah_h")
+                        o["ah_a"] = db_o.get("ah_a") or o.get("ah_a")
+                    if not o.get("over") and db_o.get("o25"):
+                        o["ou_line"] = 2.5
+                        o["over"] = db_o["o25"]
+                        o["under"] = db_o["u25"]
+
+            ftr = "H" if hs > as_ else ("A" if as_ > hs else "D")
+            ah_home_res = evaluate_ah(hs, as_, o.get("ah_line")) if o.get("ah_line") is not None else None
+
+            day_items.append(
+                {
+                    "id": m["id"],
+                    "league_slug": m["league_slug"],
+                    "league_name": m["league_name"],
+                    "country": m["country"],
+                    "flag": m["flag"],
+                    "tier": m["tier"],
+                    "date_utc": m["date_utc"],
+                    "time_utc": m["time_utc"],
+                    "time_vn": m["time_vn"],
+                    "date_vn": m["date_vn"],
+                    "ts_ms": m["ts_ms"],
+                    "state": m["state"],
+                    "status_detail": m["status_detail"],
+                    "home_name": m["home_name"],
+                    "home_short": m["home_short"],
+                    "home_logo": m["home_logo"],
+                    "away_name": m["away_name"],
+                    "away_short": m["away_short"],
+                    "away_logo": m["away_logo"],
+                    "home_score": hs,
+                    "away_score": as_,
+                    "ftr": ftr,
+                    "ah_home_res": ah_home_res,
+                    "odds": {
+                        "h": o.get("h"),
+                        "d": o.get("d"),
+                        "a": o.get("a"),
+                        "ah_line": o.get("ah_line"),
+                        "ah_h": o.get("ah_h"),
+                        "ah_a": o.get("ah_a"),
+                        "ou_line": o.get("ou_line"),
+                        "over": o.get("over"),
+                        "under": o.get("under"),
+                        "provider": o.get("provider"),
+                    },
+                }
+            )
+
+        days_out.append(
+            {
+                "key": date_iso,
+                "display_date": dt.strftime("%d/%m/%Y"),
+                "short_date": dt.strftime("%d/%m"),
+                "weekday_vn": ["T2", "T3", "T4", "T5", "T6", "T7", "CN"][dt.weekday()],
+                "match_count": len(day_items),
+                "matches": day_items,
+            }
+        )
+
+    return days_out
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Update today's European football matches, 1X2 odds & historical analytics.")
-    parser.add_argument("--date", help="Target date YYYY-MM-DD (default: today UTC)")
+    parser = argparse.ArgumentParser(description="Update today's European football matches, 1X2 & Asian Handicap odds & 10-day results.")
+    parser.add_argument("--date", help="Target date YYYY-MM-DD (default: smart VN matchday)")
     parser.add_argument("--skip-history", action="store_true", help="Skip refreshing current-season history CSVs")
     parser.add_argument("--full-history", action="store_true", help="Force full rebuild of 2005->present DB")
-    parser.add_argument("--days", type=int, default=2, help="Number of days to fetch starting from target date (default: 2 = Today + Tomorrow)")
+    parser.add_argument("--days", type=int, default=2, help="Number of upcoming days starting from target date (default: 2 = Today + Tomorrow)")
+    parser.add_argument("--result-days", type=int, default=10, help="Number of recent past days for results archive (default: 10)")
     args = parser.parse_args()
 
     # 1. Ensure historical DB is ready & fresh
@@ -856,7 +1245,11 @@ def main() -> None:
     if args.date:
         base_date = datetime.strptime(args.date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     else:
-        base_date = now_utc
+        # Before 06:00 AM GMT+7, European evening matches from yesterday VN are still finishing
+        vn_matchday = (now_vn - timedelta(days=1)).date() if now_vn.hour < 6 else now_vn.date()
+        base_date = datetime(vn_matchday.year, vn_matchday.month, vn_matchday.day, tzinfo=timezone.utc)
+
+    odds_snapshots = load_odds_snapshots()
 
     print(f"[updatebds] Fetching European fixtures & odds starting {base_date.strftime('%Y-%m-%d')} ({args.days} day(s))...")
     fd_fixtures = fetch_fd_fixtures()
@@ -867,6 +1260,24 @@ def main() -> None:
     for offset in range(max(1, args.days)):
         dt = base_date + timedelta(days=offset)
         day_matches = enrich_day_matches(dt, conn, resolver, fd_fixtures)
+        # Record pre-match odds snapshots so tomorrow's finished results preserve exact closing lines
+        for m in day_matches:
+            o = m.get("odds") or {}
+            if o.get("h") and o.get("d") and o.get("a"):
+                odds_snapshots[str(m["id"])] = {
+                    "date": m.get("date_utc") or dt.strftime("%Y-%m-%d"),
+                    "h": o.get("h"),
+                    "d": o.get("d"),
+                    "a": o.get("a"),
+                    "ah_line": o.get("ah_line"),
+                    "ah_h": o.get("ah_h"),
+                    "ah_a": o.get("ah_a"),
+                    "ou_line": o.get("ou_line"),
+                    "over": o.get("over"),
+                    "under": o.get("under"),
+                    "provider": o.get("provider"),
+                }
+
         label = "Hôm nay" if offset == 0 else ("Ngày mai" if offset == 1 else dt.strftime("%d/%m"))
         days_payload.append(
             {
@@ -880,12 +1291,21 @@ def main() -> None:
         matched_home = sum(1 for m in day_matches if m["home_db_names"])
         matched_away = sum(1 for m in day_matches if m["away_db_names"])
         with_odds = sum(1 for m in day_matches if m["odds"].get("h"))
+        with_3ah = sum(1 for m in day_matches if len(m["odds"].get("ah_lines") or []) == 3)
         print(
             f"[updatebds] {label} ({dt.strftime('%Y-%m-%d')}): {len(day_matches)} matches | "
-            f"{with_odds} with 1X2 odds | DB matched: home {matched_home}/{len(day_matches)}, away {matched_away}/{len(day_matches)}"
+            f"{with_odds} 1X2 | {with_3ah} 3-AH | DB: H {matched_home}/{len(day_matches)}, A {matched_away}/{len(day_matches)}"
         )
 
+    print(f"[updatebds] Fetching recent {args.result_days}-day results archive...")
+    results_days = fetch_recent_results_10d(base_date, conn, resolver, odds_snapshots, result_days=args.result_days)
+    total_res_matches = sum(d["match_count"] for d in results_days)
+    print(f"[updatebds] Recent {args.result_days} days archive: {total_res_matches} finished matches.")
+
     conn.close()
+
+    cutoff_iso = (base_date - timedelta(days=20)).strftime("%Y-%m-%d")
+    save_odds_snapshots(odds_snapshots, cutoff_iso)
 
     payload = {
         "generated_at_utc": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -894,17 +1314,29 @@ def main() -> None:
         "days": days_payload,
     }
 
+    results_payload = {
+        "generated_at_utc": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_at_vn": now_vn.strftime("%H:%M · %d/%m/%Y (GMT+7)"),
+        "days": results_days,
+    }
+
     DOCS_DATA_DIR.mkdir(parents=True, exist_ok=True)
     json_path = DOCS_DATA_DIR / "today.json"
     js_path = DOCS_DATA_DIR / "today_data.js"
+    res_json_path = DOCS_DATA_DIR / "results_10d.json"
+    res_js_path = DOCS_DATA_DIR / "results_10d.js"
 
     json_str = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     json_path.write_text(json_str, encoding="utf-8")
     js_path.write_text(f"window.__BDS_DATA__ = {json_str};\n", encoding="utf-8")
 
+    res_str = json.dumps(results_payload, ensure_ascii=False, separators=(",", ":"))
+    res_json_path.write_text(res_str, encoding="utf-8")
+    res_js_path.write_text(f"window.__BDS_RESULTS__ = {res_str};\n", encoding="utf-8")
+
     print(
-        f"[updatebds] Wrote {json_path} ({json_path.stat().st_size / 1024:.1f} KB) "
-        f"and {js_path.name}"
+        f"[updatebds] Wrote {json_path.name} ({json_path.stat().st_size / 1024:.1f} KB) "
+        f"& {res_json_path.name} ({res_json_path.stat().st_size / 1024:.1f} KB)"
     )
 
 

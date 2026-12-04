@@ -31,9 +31,11 @@ jobs:
         with:
           path: |
             data/csv_cache
+            data/espn_results_cache
             data/history.sqlite
-          key: bds-history-v1-${{ github.run_id }}
+          key: bds-history-v2-${{ github.run_id }}
           restore-keys: |
+            bds-history-v2-
             bds-history-v1-
 
       - name: Run update_bds.py
@@ -48,10 +50,10 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/data/today.json docs/data/today_data.js
+          git add docs/data/today.json docs/data/today_data.js docs/data/results_10d.json docs/data/results_10d.js docs/data/odds_snapshots.json
           if git diff --staged --quiet; then
             echo "No changes to commit."
           else
-            git commit -m "chore(updatebds): refresh fixtures, 1X2 odds & history ($(date -u +%Y-%m-%d_%H:%M_UTC))"
+            git commit -m "chore(updatebds): refresh fixtures, 3-AH odds & 10d results ($(date -u +%Y-%m-%d_%H:%M_UTC))"
             git push
           fi

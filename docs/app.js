@@ -3,19 +3,30 @@
 
   const state = {
     data: null,
+    resultsData: null,
+    viewMode: "upcoming", // "upcoming" | "results"
     activeDayIdx: 0,
-    activeLeague: "ALL",
+    activeResultDayIdx: 0,
+    activeLeague: "ALL", // "ALL" | "LIVE" | "TOP5" | league_slug
     search: "",
     sortBy: "league",
     selectedMatch: null,
-    detailTab: "h2h", // h2h | home10 | away10 | compare
+    selectedIsResult: false,
+    detailTab: "h2h", // lineup | h2h | home10 | away10 | compare
     h2hSameVenue: false,
+    liveRefreshing: false,
+    lastLiveSync: null,
+    summaryCache: new Map(), // matchId -> { loading, error, data, fetchedAt }
   };
 
   const els = {
     subtitleMeta: document.getElementById("subtitle-meta"),
     dayTabs: document.getElementById("day-tabs"),
     metaItems: document.getElementById("meta-items"),
+    liveStatusText: document.getElementById("live-status-text"),
+    liveRefreshBtn: document.getElementById("live-refresh-btn"),
+    liveIndicatorDot: document.getElementById("live-indicator-dot"),
+    resultsDateBar: document.getElementById("results-date-bar"),
     searchInput: document.getElementById("search-input"),
     sortSelect: document.getElementById("sort-select"),
     leaguePills: document.getElementById("league-pills"),
@@ -45,15 +56,39 @@
 
   function fmtAhLine(v) {
     if (typeof v !== "number" || !Number.isFinite(v)) return "—";
-    if (v === 0) return "0";
+    if (Math.abs(v) < 1e-6) return "0";
     return v > 0 ? `+${v}` : `${v}`;
   }
 
   function fmtAhMatchLabel(ahHome) {
     if (typeof ahHome !== "number" || !Number.isFinite(ahHome)) return "—";
-    if (ahHome === 0) return "Đồng banh (0)";
+    if (Math.abs(ahHome) < 1e-6) return "Đồng banh 0";
     if (ahHome < 0) return `Chủ ${ahHome}`;
     return `Khách -${ahHome}`;
+  }
+
+  function fmtAhCompact(ahHome) {
+    if (typeof ahHome !== "number" || !Number.isFinite(ahHome)) return "—";
+    if (Math.abs(ahHome) < 1e-6) return "0";
+    if (ahHome < 0) return `Chủ ${ahHome}`;
+    return `Khách -${ahHome}`;
+  }
+
+  function ahTierLabel(tier) {
+    if (tier === "low") return "Ăn ít";
+    if (tier === "main") return "Chính";
+    if (tier === "high") return "Ăn cao";
+    return "";
+  }
+
+  function evalAh(gf, ga, ahLine) {
+    if (typeof gf !== "number" || typeof ga !== "number" || typeof ahLine !== "number") return null;
+    const diff = gf - ga + ahLine;
+    if (diff > 0.25 + 1e-6) return "W";
+    if (Math.abs(diff - 0.25) < 1e-6) return "HW";
+    if (Math.abs(diff) < 1e-6) return "P";
+    if (Math.abs(diff + 0.25) < 1e-6) return "HL";
+    return "L";
   }
 
   function fmtDateVN(isoDate) {
@@ -110,14 +145,22 @@
     return `<span class="badge-bet lost">✕ Thua Á${pStr}</span>`;
   }
 
-  function renderH2HAhOutcome(item) {
-    const r = item.ah_home_res;
-    if (!r) return `<span class="badge-bet neutral">—</span>`;
-    if (r === "W") return `<span class="badge-bet won">Chủ ăn Á</span>`;
-    if (r === "HW") return `<span class="badge-bet won">Chủ ăn ½</span>`;
-    if (r === "P") return `<span class="badge-bet push">Hòa tiền</span>`;
-    if (r === "HL") return `<span class="badge-bet lost">Khách ăn ½</span>`;
+  function renderH2HAhOutcome(ahHomeRes) {
+    if (!ahHomeRes) return `<span class="badge-bet neutral">—</span>`;
+    if (ahHomeRes === "W") return `<span class="badge-bet won">Chủ ăn Á</span>`;
+    if (ahHomeRes === "HW") return `<span class="badge-bet won">Chủ ăn ½</span>`;
+    if (ahHomeRes === "P") return `<span class="badge-bet push">Hòa tiền</span>`;
+    if (ahHomeRes === "HL") return `<span class="badge-bet lost">Khách ăn ½</span>`;
     return `<span class="badge-bet lost">Khách ăn Á</span>`;
+  }
+
+  function posVN(abbr) {
+    const a = (abbr || "").toUpperCase();
+    if (a === "G" || a === "GK") return "TM";
+    if (a.includes("D") || a === "CB" || a === "LB" || a === "RB" || a === "WB") return "HV";
+    if (a.includes("M") || a === "CM" || a === "DM" || a === "AM") return "TV";
+    if (a.includes("F") || a === "ST" || a === "CF" || a === "LW" || a === "RW") return "TĐ";
+    return a || "CT";
   }
 
   function initials(name) {
@@ -172,28 +215,162 @@
   }
 
   function getActiveDay() {
+    if (state.viewMode === "results") {
+      const rdays = (state.resultsData && state.resultsData.days) || [];
+      return rdays[state.activeResultDayIdx] || rdays[0] || null;
+    }
     if (!state.data || !state.data.days || !state.data.days.length) return null;
     return state.data.days[state.activeDayIdx] || state.data.days[0];
   }
 
+  /* ================== LIVE ESPN SYNC (DIRECT BROWSER CORS) ================== */
+
+  async function syncLiveScores(isManual = false) {
+    if (state.liveRefreshing || state.viewMode !== "upcoming") return;
+    const day = getActiveDay();
+    if (!day || !day.matches || !day.matches.length) return;
+
+    const dateYmd = (day.key || "").replace(/-/g, "");
+    if (!dateYmd) return;
+
+    const slugs = Array.from(new Set(day.matches.map((m) => m.league_slug)));
+    state.liveRefreshing = true;
+    els.liveRefreshBtn.disabled = true;
+    els.liveStatusText.textContent = "Đang đồng bộ Live...";
+
+    const byId = new Map(day.matches.map((m) => [String(m.id), m]));
+    let updatedCount = 0;
+
+    try {
+      await Promise.all(
+        slugs.map(async (slug) => {
+          try {
+            const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/scoreboard?dates=${dateYmd}`;
+            const res = await fetch(url, { cache: "no-store" });
+            if (!res.ok) return;
+            const json = await res.json();
+            for (const ev of json.events || []) {
+              const m = byId.get(String(ev.id));
+              if (!m) continue;
+              const comp = (ev.competitions || [])[0];
+              if (!comp) continue;
+              const stType = (comp.status && comp.status.type) || (ev.status && ev.status.type) || {};
+              const newState = stType.state || m.state;
+              const newDetail = stType.shortDetail || stType.description || m.status_detail;
+              const comps = comp.competitors || [];
+              const hc = comps.find((c) => c.homeAway === "home");
+              const ac = comps.find((c) => c.homeAway === "away");
+              const hs = newState !== "pre" && hc && /^\d+$/.test(String(hc.score)) ? Number(hc.score) : m.home_score;
+              const as = newState !== "pre" && ac && /^\d+$/.test(String(ac.score)) ? Number(ac.score) : m.away_score;
+
+              if (m.state !== newState || m.status_detail !== newDetail || m.home_score !== hs || m.away_score !== as) {
+                m.state = newState;
+                m.status_detail = newDetail;
+                m.completed = Boolean(stType.completed);
+                m.home_score = hs;
+                m.away_score = as;
+                updatedCount++;
+              }
+            }
+          } catch (_) {
+            // Ignore single league transient errors
+          }
+        })
+      );
+
+      const now = new Date();
+      state.lastLiveSync = now.toTimeString().slice(0, 8);
+      const liveCnt = day.matches.filter((m) => m.state === "in").length;
+      if (liveCnt > 0) {
+        els.liveIndicatorDot.classList.add("is-live");
+        els.liveStatusText.textContent = `LIVE ${liveCnt} trận · Đồng bộ ${state.lastLiveSync}`;
+      } else {
+        els.liveIndicatorDot.classList.remove("is-live");
+        els.liveStatusText.textContent = `Đồng bộ ${state.lastLiveSync}${updatedCount > 0 ? ` (+${updatedCount} cập nhật)` : ""}`;
+      }
+
+      if (updatedCount > 0 || isManual) {
+        renderMetaStrip();
+        renderLeaguePills();
+        renderMatches();
+        if (state.selectedMatch && !state.selectedIsResult) {
+          renderDrawerContent();
+        }
+      }
+    } finally {
+      state.liveRefreshing = false;
+      els.liveRefreshBtn.disabled = false;
+    }
+  }
+
+  /* ================== TOP TABS & 10-DAY RESULTS DATE STRIP ================== */
+
   function renderDayTabs() {
     const days = (state.data && state.data.days) || [];
-    els.dayTabs.innerHTML = days
+    const rdays = (state.resultsData && state.resultsData.days) || [];
+    const totalResults = rdays.reduce((acc, d) => acc + (d.match_count || 0), 0);
+
+    let html = days
       .map((d, idx) => {
-        const active = idx === state.activeDayIdx ? "active" : "";
+        const active = state.viewMode === "upcoming" && idx === state.activeDayIdx ? "active" : "";
         const shortDate = d.display_date ? d.display_date.slice(0, 5) : d.key;
-        return `<button type="button" class="day-tab ${active}" data-day-idx="${idx}">
+        return `<button type="button" class="day-tab ${active}" data-mode="upcoming" data-idx="${idx}">
           <span>${esc(d.label)} (${esc(shortDate)})</span>
           <span class="count">${d.match_count}</span>
         </button>`;
       })
       .join("");
 
+    const resActive = state.viewMode === "results" ? "active" : "";
+    html += `<button type="button" class="day-tab ${resActive}" data-mode="results" data-idx="0">
+      <span>KQ 10 ngày</span>
+      <span class="count">${totalResults}</span>
+    </button>`;
+
+    els.dayTabs.innerHTML = html;
+
     els.dayTabs.querySelectorAll(".day-tab").forEach((btn) => {
       btn.addEventListener("click", () => {
-        state.activeDayIdx = Number(btn.dataset.dayIdx);
+        const mode = btn.dataset.mode;
+        state.viewMode = mode;
+        if (mode === "upcoming") {
+          state.activeDayIdx = Number(btn.dataset.idx);
+        }
         state.activeLeague = "ALL";
         renderAll();
+        if (mode === "upcoming") {
+          syncLiveScores(false);
+        }
+      });
+    });
+  }
+
+  function renderResultsDateBar() {
+    if (state.viewMode !== "results") {
+      els.resultsDateBar.style.display = "none";
+      return;
+    }
+    const rdays = (state.resultsData && state.resultsData.days) || [];
+    els.resultsDateBar.style.display = "flex";
+    els.resultsDateBar.innerHTML = rdays
+      .map((d, idx) => {
+        const active = idx === state.activeResultDayIdx ? "active" : "";
+        return `<button type="button" class="date-chip ${active}" data-rday-idx="${idx}">
+          <span class="date-chip-top">${esc(d.weekday_vn || "")}</span>
+          <span class="date-chip-date">${esc(d.short_date || d.key)}</span>
+          <span class="date-chip-cnt">${d.match_count} trận</span>
+        </button>`;
+      })
+      .join("");
+
+    els.resultsDateBar.querySelectorAll(".date-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.activeResultDayIdx = Number(btn.dataset.rdayIdx);
+        state.activeLeague = "ALL";
+        renderResultsDateBar();
+        renderMetaStrip();
+        renderLeaguePills();
+        renderMatches();
       });
     });
   }
@@ -203,20 +380,36 @@
     const db = (state.data && state.data.db_stats) || {};
     const matches = (day && day.matches) || [];
     const leagueSet = new Set(matches.map((m) => m.league_slug));
-    const withOdds = matches.filter((m) => m.odds && m.odds.h).length;
-    const withAh = matches.filter((m) => m.odds && m.odds.ah_line !== null && m.odds.ah_line !== undefined).length;
     const totalHist = db.total_matches ? db.total_matches.toLocaleString("vi-VN") : "—";
     const minY = db.min_date ? db.min_date.slice(0, 4) : "2005";
-    const maxD = db.max_date ? fmtDateVN(db.max_date) : "—";
 
-    els.subtitleMeta.textContent = `Cập nhật: ${state.data.generated_at_vn || ""} · 1X2 & Kèo Châu Á · Lịch sử ${minY}–nay (${totalHist} trận)`;
+    els.subtitleMeta.textContent = `Cập nhật: ${(state.data && state.data.generated_at_vn) || ""} · 1X2 & Kèo Châu Á 3 độ · Lịch sử ${minY}–nay (${totalHist} trận)`;
+
+    if (state.viewMode === "results") {
+      const homeWins = matches.filter((m) => m.ftr === "H").length;
+      const draws = matches.filter((m) => m.ftr === "D").length;
+      const awayWins = matches.filter((m) => m.ftr === "A").length;
+      els.metaItems.innerHTML = `
+        <span class="meta-item">Kết quả ngày: <strong>${esc(day ? day.display_date : "—")}</strong></span>
+        <span class="meta-item">Tổng trận: <strong class="mono">${matches.length}</strong> (${leagueSet.size} giải)</span>
+        <span class="meta-item">Chủ thắng: <strong class="mono text-win">${homeWins}</strong> · Hòa: <strong class="mono text-draw">${draws}</strong> · Khách thắng: <strong class="mono">${awayWins}</strong></span>
+      `;
+      els.liveRefreshBtn.style.display = "none";
+      els.liveStatusText.textContent = "Nhấn vào trận để xem đội hình & bàn thắng";
+      return;
+    }
+
+    const withOdds = matches.filter((m) => m.odds && m.odds.h).length;
+    const liveCnt = matches.filter((m) => m.state === "in").length;
+    const ftCnt = matches.filter((m) => m.state === "post").length;
+    els.liveRefreshBtn.style.display = "inline-flex";
 
     els.metaItems.innerHTML = `
       <span class="meta-item">Ngày: <strong>${esc(day ? day.display_date : "—")}</strong></span>
       <span class="meta-item">Trận đấu: <strong class="mono">${matches.length}</strong> (${leagueSet.size} giải)</span>
-      <span class="meta-item">Châu Âu 1X2: <strong class="mono">${withOdds}/${matches.length}</strong></span>
-      <span class="meta-item">Kèo Châu Á: <strong class="mono">${withAh}/${matches.length}</strong></span>
-      <span class="meta-item">Kho lịch sử: <strong class="mono">${totalHist}</strong> trận (${esc(minY)} → ${esc(maxD)})</span>
+      <span class="meta-item">Có 1X2 &amp; Á 3 độ: <strong class="mono">${withOdds}/${matches.length}</strong></span>
+      ${liveCnt > 0 ? `<span class="meta-item text-loss"><strong>● Đang đá: ${liveCnt}</strong></span>` : ""}
+      ${ftCnt > 0 ? `<span class="meta-item">Đã kết thúc: <strong class="mono">${ftCnt}</strong></span>` : ""}
     `;
   }
 
@@ -235,10 +428,17 @@
 
     const top5Slugs = new Set(["eng.1", "esp.1", "ger.1", "ita.1", "fra.1", "uefa.champions", "uefa.europa"]);
     const top5Count = matches.filter((m) => top5Slugs.has(m.league_slug)).length;
+    const liveCount = matches.filter((m) => m.state === "in").length;
 
     let html = `<button type="button" class="pill ${state.activeLeague === "ALL" ? "active" : ""}" data-league="ALL">
       Tất cả <span class="pill-cnt">${matches.length}</span>
     </button>`;
+
+    if (liveCount > 0 && state.viewMode === "upcoming") {
+      html += `<button type="button" class="pill ${state.activeLeague === "LIVE" ? "active" : ""}" data-league="LIVE">
+        🔴 Đang đá (LIVE) <span class="pill-cnt">${liveCount}</span>
+      </button>`;
+    }
 
     if (top5Count > 0) {
       html += `<button type="button" class="pill ${state.activeLeague === "TOP5" ? "active" : ""}" data-league="TOP5">
@@ -277,8 +477,14 @@
     const q = state.search.trim().toLowerCase();
 
     const filtered = matches.filter((m) => {
+      if (state.activeLeague === "LIVE" && m.state !== "in") return false;
       if (state.activeLeague === "TOP5" && !top5Slugs.has(m.league_slug)) return false;
-      if (state.activeLeague !== "ALL" && state.activeLeague !== "TOP5" && m.league_slug !== state.activeLeague) {
+      if (
+        state.activeLeague !== "ALL" &&
+        state.activeLeague !== "TOP5" &&
+        state.activeLeague !== "LIVE" &&
+        m.league_slug !== state.activeLeague
+      ) {
         return false;
       }
       if (q) {
@@ -310,21 +516,87 @@
     return sorted;
   }
 
+  function renderAh3Column(m, isFinished) {
+    const o = m.odds || {};
+    const lines = o.ah_lines || [];
+
+    // Results archive rows show closing AH line + explicit outcome badge
+    if (state.viewMode === "results" || (!lines.length && o.ah_line !== null && o.ah_line !== undefined)) {
+      if (o.ah_line === null || o.ah_line === undefined) {
+        return `<div class="ah-col"><span style="color:var(--ink-muted)">—</span></div>`;
+      }
+      const ahRes =
+        m.ah_home_res ||
+        (isFinished && m.home_score !== null && m.away_score !== null ? evalAh(m.home_score, m.away_score, o.ah_line) : null);
+      return `
+        <div class="ah-col">
+          <div class="ah-line-label">${esc(fmtAhMatchLabel(o.ah_line))}</div>
+          <div class="ah-odds-pair">
+            <span>Chủ <strong>${fmtOdd(o.ah_h)}</strong></span>
+            <span>·</span>
+            <span>Khách <strong>${fmtOdd(o.ah_a)}</strong></span>
+          </div>
+          ${ahRes ? `<div style="margin-top:4px">${renderH2HAhOutcome(ahRes)}</div>` : ""}
+        </div>
+      `;
+    }
+
+    if (!lines.length) {
+      return `<div class="ah-col"><span style="color:var(--ink-muted)">—</span></div>`;
+    }
+
+    const rowsHtml = lines
+      .map((ln) => {
+        const isMain = ln.tier === "main";
+        let hitMark = "";
+        if (isFinished && m.home_score !== null && m.away_score !== null) {
+          const r = evalAh(m.home_score, m.away_score, ln.line);
+          if (r === "W" || r === "HW") hitMark = ` <span class="text-win">Chủ✓</span>`;
+          else if (r === "L" || r === "HL") hitMark = ` <span class="text-loss">Khách✓</span>`;
+          else if (r === "P") hitMark = ` <span class="text-draw">Hòa</span>`;
+        }
+        return `
+          <div class="ah-tier-row ${isMain ? "is-main" : ""}" title="${esc(ahTierLabel(ln.tier))}: Chủ ${fmtAhLine(ln.line)} (${fmtOdd(ln.h)}) / Khách ${fmtAhLine(ln.line === 0 ? 0 : -ln.line)} (${fmtOdd(ln.a)})">
+            <span class="ah-tier-tag">${esc(ahTierLabel(ln.tier))}</span>
+            <span class="ah-tier-line">${esc(fmtAhCompact(ln.line))}</span>
+            <span class="ah-tier-odds">${fmtOdd(ln.h)} / ${fmtOdd(ln.a)}${hitMark}</span>
+          </div>
+        `;
+      })
+      .join("");
+
+    return `<div class="ah-col" style="padding:4px 6px"><div class="ah-ladder">${rowsHtml}</div></div>`;
+  }
+
   function renderMatchRow(m) {
     const o = m.odds || {};
     const fav = getFavSide(o);
     const prob = o.prob;
+    const isFinished = m.state === "post";
+    const showScores = m.state !== "pre" && m.home_score !== null && m.away_score !== null;
+
+    let winnerSide = null;
+    if (isFinished && showScores) {
+      winnerSide = m.home_score > m.away_score ? "H" : m.away_score > m.home_score ? "A" : "D";
+    }
 
     let statusHtml = "";
     if (m.state === "in") {
-      statusHtml = `<span class="status-badge status-live">${esc(m.status_detail || "LIVE")}</span>`;
-    } else if (m.state === "post") {
-      statusHtml = `<span class="status-badge status-post">FT</span>`;
+      statusHtml = `<span class="status-badge status-live">● ${esc(m.status_detail || "LIVE")}</span>`;
+    } else if (isFinished) {
+      statusHtml = `<span class="status-badge status-post">${esc(m.status_detail || "FT")}</span>`;
     }
 
-    const showScores = m.state !== "pre" && m.home_score !== null && m.away_score !== null;
     const h2hTotal = (m.h2h && m.h2h.summary && m.h2h.summary.total) || 0;
-    const hasAh = o.ah_line !== null && o.ah_line !== undefined;
+    const actionLabel =
+      state.viewMode === "results"
+        ? "Đội hình"
+        : h2hTotal > 0
+        ? `${h2hTotal} H2H`
+        : "Chi tiết";
+
+    const homeBold = winnerSide === "H" ? "font-weight:800;color:var(--win)" : "";
+    const awayBold = winnerSide === "A" ? "font-weight:800;color:var(--win)" : "";
 
     return `
       <div class="match-row" role="button" tabindex="0" data-match-id="${esc(m.id)}">
@@ -338,53 +610,42 @@
             <div class="team-line">
               <div class="team-id">
                 ${renderLogo(m.home_logo, m.home_name)}
-                <span class="team-name">${esc(m.home_name)}</span>
+                <span class="team-name" style="${homeBold}">${esc(m.home_name)}</span>
               </div>
               <div class="team-meta-right">
-                ${renderMiniForm(m.home_last10)}
-                ${showScores ? `<span class="score-num">${m.home_score}</span>` : ""}
+                ${state.viewMode === "upcoming" ? renderMiniForm(m.home_last10) : ""}
+                ${showScores ? `<span class="score-num" style="${homeBold}">${m.home_score}</span>` : ""}
               </div>
             </div>
             <div class="team-line">
               <div class="team-id">
                 ${renderLogo(m.away_logo, m.away_name)}
-                <span class="team-name">${esc(m.away_name)}</span>
+                <span class="team-name" style="${awayBold}">${esc(m.away_name)}</span>
               </div>
               <div class="team-meta-right">
-                ${renderMiniForm(m.away_last10)}
-                ${showScores ? `<span class="score-num">${m.away_score}</span>` : ""}
+                ${state.viewMode === "upcoming" ? renderMiniForm(m.away_last10) : ""}
+                ${showScores ? `<span class="score-num" style="${awayBold}">${m.away_score}</span>` : ""}
               </div>
             </div>
           </div>
         </div>
 
         <div class="odds-1x2" title="Tỷ lệ Châu Âu 1X2 (${esc(o.provider || "Chưa có")})">
-          <div class="odd-box ${fav === "H" ? "is-fav" : ""}">
+          <div class="odd-box ${winnerSide === "H" ? "is-hit" : fav === "H" ? "is-fav" : ""}">
             <span class="odd-val">${fmtOdd(o.h)} ${moveIndicator(o.h, o.open_h)}</span>
-            <span class="odd-sub">${prob ? `${prob.h}%` : "1"}</span>
+            <span class="odd-sub">${winnerSide === "H" ? "✓ 1" : prob ? `${prob.h}%` : "1"}</span>
           </div>
-          <div class="odd-box">
+          <div class="odd-box ${winnerSide === "D" ? "is-hit" : ""}">
             <span class="odd-val">${fmtOdd(o.d)} ${moveIndicator(o.d, o.open_d)}</span>
-            <span class="odd-sub">${prob ? `${prob.d}%` : "X"}</span>
+            <span class="odd-sub">${winnerSide === "D" ? "✓ X" : prob ? `${prob.d}%` : "X"}</span>
           </div>
-          <div class="odd-box ${fav === "A" ? "is-fav" : ""}">
+          <div class="odd-box ${winnerSide === "A" ? "is-hit" : fav === "A" ? "is-fav" : ""}">
             <span class="odd-val">${fmtOdd(o.a)} ${moveIndicator(o.a, o.open_a)}</span>
-            <span class="odd-sub">${prob ? `${prob.a}%` : "2"}</span>
+            <span class="odd-sub">${winnerSide === "A" ? "✓ 2" : prob ? `${prob.a}%` : "2"}</span>
           </div>
         </div>
 
-        <div class="ah-col" title="Kèo Châu Á (Handicap): Chủ ${fmtAhLine(o.ah_line)} (${fmtOdd(o.ah_h)}) vs Khách ${fmtAhLine(hasAh ? -o.ah_line : null)} (${fmtOdd(o.ah_a)})">
-          ${
-            hasAh
-              ? `<div class="ah-line-label">${esc(fmtAhMatchLabel(o.ah_line))}</div>
-                 <div class="ah-odds-pair">
-                   <span>Chủ <strong>${fmtOdd(o.ah_h)}</strong></span>
-                   <span>·</span>
-                   <span>Khách <strong>${fmtOdd(o.ah_a)}</strong></span>
-                 </div>`
-              : `<span style="color:var(--ink-muted)">—</span>`
-          }
-        </div>
+        ${renderAh3Column(m, isFinished)}
 
         <div class="ou-col">
           ${
@@ -395,7 +656,7 @@
         </div>
 
         <div class="action-col">
-          <span class="h2h-chip ${h2hTotal === 0 ? "empty" : ""}">${h2hTotal > 0 ? `${h2hTotal} H2H` : "10 trận"}</span>
+          <span class="h2h-chip ${h2hTotal === 0 && state.viewMode === "upcoming" ? "empty" : ""}">${esc(actionLabel)}</span>
         </div>
       </div>
     `;
@@ -413,15 +674,16 @@
       return;
     }
 
+    const ahHead = state.viewMode === "results" ? "Kèo Châu Á & KQ" : "Kèo Châu Á (3 độ)";
     const headerCols = `
       <div class="col-head-group">
         <span>1 (Chủ)</span>
         <span>X (Hòa)</span>
         <span>2 (Khách)</span>
       </div>
-      <div class="col-head-single">Kèo Châu Á</div>
+      <div class="col-head-single">${ahHead}</div>
       <div class="col-head-single hide-md">Tài/Xỉu</div>
-      <div class="col-head-single hide-md">Lịch sử</div>
+      <div class="col-head-single hide-md">${state.viewMode === "results" ? "Chi tiết" : "Lịch sử"}</div>
     `;
 
     if (state.sortBy === "league") {
@@ -469,11 +731,11 @@
       `;
     }
 
-    const matchById = new Map(matches.map((m) => [m.id, m]));
+    const matchById = new Map(matches.map((m) => [String(m.id), m]));
     els.matchesRoot.querySelectorAll(".match-row").forEach((row) => {
       const open = () => {
-        const m = matchById.get(row.dataset.matchId);
-        if (m) openDrawer(m);
+        const m = matchById.get(String(row.dataset.matchId));
+        if (m) openDrawer(m, state.viewMode === "results");
       };
       row.addEventListener("click", open);
       row.addEventListener("keydown", (e) => {
@@ -485,16 +747,68 @@
     });
   }
 
+  /* ================== ESPN LIVE LINEUP & MATCH SUMMARY FETCHER ================== */
+
+  async function fetchMatchSummary(match, force = false) {
+    const key = String(match.id);
+    const cached = state.summaryCache.get(key);
+    if (!force && cached && !cached.loading && cached.data && Date.now() - cached.fetchedAt < 45000) {
+      return;
+    }
+    state.summaryCache.set(key, { loading: true, error: null, data: cached ? cached.data : null, fetchedAt: Date.now() });
+    if (state.selectedMatch && String(state.selectedMatch.id) === key && state.detailTab === "lineup") {
+      renderDrawerContent();
+    }
+
+    try {
+      const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${match.league_slug}/summary?event=${encodeURIComponent(match.id)}`;
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+
+      // Also sync live score/status if header returned fresher data
+      const comp = json.header && json.header.competitions && json.header.competitions[0];
+      if (comp) {
+        const stType = comp.status && comp.status.type;
+        if (stType) {
+          match.state = stType.state || match.state;
+          match.status_detail = stType.shortDetail || stType.description || match.status_detail;
+        }
+        const hc = (comp.competitors || []).find((c) => c.homeAway === "home");
+        const ac = (comp.competitors || []).find((c) => c.homeAway === "away");
+        if (match.state !== "pre" && hc && ac && /^\d+$/.test(String(hc.score)) && /^\d+$/.test(String(ac.score))) {
+          match.home_score = Number(hc.score);
+          match.away_score = Number(ac.score);
+        }
+      }
+
+      state.summaryCache.set(key, { loading: false, error: null, data: json, fetchedAt: Date.now() });
+    } catch (err) {
+      state.summaryCache.set(key, { loading: false, error: err.message, data: null, fetchedAt: Date.now() });
+    }
+
+    if (state.selectedMatch && String(state.selectedMatch.id) === key) {
+      renderDrawerContent();
+    }
+  }
+
   /* ================== MATCH DETAIL DRAWER ================== */
 
-  function openDrawer(match) {
+  function openDrawer(match, isResult = false) {
     state.selectedMatch = match;
-    state.detailTab = "h2h";
+    state.selectedIsResult = isResult;
+    // Open directly to Lineup/Events for finished/live matches or Results view; H2H for upcoming matches
+    const nearKickoff = match.ts_ms && match.ts_ms - Date.now() <= 65 * 60 * 1000 && match.state === "pre";
+    state.detailTab = isResult || match.state === "in" || nearKickoff ? "lineup" : "h2h";
     state.h2hSameVenue = false;
     renderDrawerContent();
     els.drawerBackdrop.classList.add("open");
     els.drawer.classList.add("open");
     document.body.style.overflow = "hidden";
+
+    if (state.detailTab === "lineup") {
+      fetchMatchSummary(match, false);
+    }
   }
 
   function closeDrawer() {
@@ -508,17 +822,62 @@
     const o = m.odds || {};
     const fav = getFavSide(o);
     const prob = o.prob;
+    const isFinished = m.state === "post";
     const showScores = m.state !== "pre" && m.home_score !== null && m.away_score !== null;
+    const winnerSide = isFinished && showScores ? (m.home_score > m.away_score ? "H" : m.away_score > m.home_score ? "A" : "D") : null;
+    const ahLines = o.ah_lines || [];
     const hasAh = o.ah_line !== null && o.ah_line !== undefined;
-    const awayAhLine = hasAh ? (o.ah_line === 0 ? 0 : -o.ah_line) : null;
 
     const extras = [];
     if (o.provider) extras.push(`Nguồn kèo: <strong>${esc(o.provider)}</strong>`);
     if (o.fd_avg_h) {
       extras.push(`TB Châu Âu: <strong class="mono">${fmtOdd(o.fd_avg_h)} · ${fmtOdd(o.fd_avg_d)} · ${fmtOdd(o.fd_avg_a)}</strong>`);
     }
-    if (o.open_ah_line !== null && o.open_ah_line !== undefined && o.open_ah_line !== o.ah_line) {
-      extras.push(`Kèo Á mở: <strong class="mono">${esc(fmtAhMatchLabel(o.open_ah_line))}</strong>`);
+    if (ahLines.length === 3) {
+      extras.push(`3 độ Châu Á gồm kèo chính + 2 độ ±0.25 quy đổi chuẩn xác suất`);
+    }
+
+    let ah3Html = "";
+    if (ahLines.length) {
+      ah3Html = `
+        <div class="hero-ah3-list">
+          ${ahLines
+            .map((ln) => {
+              const awayLn = ln.line === 0 ? 0 : -ln.line;
+              const isMain = ln.tier === "main";
+              return `
+                <div class="hero-ah3-row ${isMain ? "is-main" : ""}">
+                  <span class="hero-ah3-tier">${esc(ahTierLabel(ln.tier))}${ln.is_live ? " ★" : ""}</span>
+                  <div class="hero-ah3-side">
+                    <span>${esc(m.home_short)} (${fmtAhLine(ln.line)})</span>
+                    <strong>${fmtOdd(ln.h)}</strong>
+                  </div>
+                  <div class="hero-ah3-side">
+                    <span>${esc(m.away_short)} (${fmtAhLine(awayLn)})</span>
+                    <strong>${fmtOdd(ln.a)}</strong>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
+      `;
+    } else if (hasAh) {
+      const awayLn = o.ah_line === 0 ? 0 : -o.ah_line;
+      ah3Html = `
+        <div class="hero-market-row">
+          <div class="hero-market-cell ${o.ah_line < 0 ? "is-upper" : ""}">
+            <span>${esc(m.home_short)} <span class="mono">(${fmtAhLine(o.ah_line)})</span></span>
+            <strong>${fmtOdd(o.ah_h)}</strong>
+          </div>
+          <div class="hero-market-cell ${o.ah_line > 0 ? "is-upper" : ""}">
+            <span>${esc(m.away_short)} <span class="mono">(${fmtAhLine(awayLn)})</span></span>
+            <strong>${fmtOdd(o.ah_a)}</strong>
+          </div>
+        </div>
+      `;
+    } else {
+      ah3Html = `<div style="font-size:12px;color:var(--ink-muted)">Chưa cập nhật kèo chấp cho trận này</div>`;
     }
 
     return `
@@ -536,7 +895,13 @@
                 : `<div class="hero-kickoff">${esc(m.time_vn)}</div>`
             }
             <div class="hero-sub">${esc(m.date_vn)} (GMT+7) · ${esc(m.time_utc)} UTC</div>
-            ${m.status_detail && m.state !== "pre" ? `<div class="hero-sub">${esc(m.status_detail)}</div>` : ""}
+            ${
+              m.state === "in"
+                ? `<div style="margin-top:4px"><span class="status-badge status-live">● ${esc(m.status_detail || "LIVE")}</span></div>`
+                : m.status_detail && m.state !== "pre"
+                ? `<div class="hero-sub"><strong>${esc(m.status_detail)}</strong></div>`
+                : ""
+            }
           </div>
           <div class="hero-team">
             ${m.away_logo ? `<img src="${esc(m.away_logo)}" alt="${esc(m.away_name)}" />` : ""}
@@ -546,18 +911,18 @@
         </div>
 
         <div class="hero-odds-grid">
-          <div class="hero-odd-card ${fav === "H" ? "is-fav" : ""}">
-            <div class="hero-odd-label">1 · ${esc(m.home_short)} thắng</div>
+          <div class="hero-odd-card ${winnerSide === "H" ? "is-fav" : fav === "H" ? "is-fav" : ""}">
+            <div class="hero-odd-label">1 · ${esc(m.home_short)} thắng ${winnerSide === "H" ? "✓" : ""}</div>
             <div class="hero-odd-val">${fmtOdd(o.h)} ${moveIndicator(o.h, o.open_h)}</div>
             <div class="hero-odd-meta">${prob ? `Xác suất ~${prob.h}%` : ""}${o.open_h ? ` · Mở ${fmtOdd(o.open_h)}` : ""}</div>
           </div>
-          <div class="hero-odd-card">
-            <div class="hero-odd-label">X · Hòa</div>
+          <div class="hero-odd-card ${winnerSide === "D" ? "is-fav" : ""}">
+            <div class="hero-odd-label">X · Hòa ${winnerSide === "D" ? "✓" : ""}</div>
             <div class="hero-odd-val">${fmtOdd(o.d)} ${moveIndicator(o.d, o.open_d)}</div>
             <div class="hero-odd-meta">${prob ? `Xác suất ~${prob.d}%` : ""}${o.open_d ? ` · Mở ${fmtOdd(o.open_d)}` : ""}</div>
           </div>
-          <div class="hero-odd-card ${fav === "A" ? "is-fav" : ""}">
-            <div class="hero-odd-label">2 · ${esc(m.away_short)} thắng</div>
+          <div class="hero-odd-card ${winnerSide === "A" ? "is-fav" : fav === "A" ? "is-fav" : ""}">
+            <div class="hero-odd-label">2 · ${esc(m.away_short)} thắng ${winnerSide === "A" ? "✓" : ""}</div>
             <div class="hero-odd-val">${fmtOdd(o.a)} ${moveIndicator(o.a, o.open_a)}</div>
             <div class="hero-odd-meta">${prob ? `Xác suất ~${prob.a}%` : ""}${o.open_a ? ` · Mở ${fmtOdd(o.open_a)}` : ""}</div>
           </div>
@@ -573,36 +938,23 @@
             : ""
         }
 
-        <div class="hero-markets-grid">
+        <div class="hero-markets-grid" style="grid-template-columns:1fr">
           <div class="hero-market-box">
             <div class="hero-market-title">
-              <span>Kèo Châu Á (Handicap)</span>
+              <span>Kèo Châu Á 3 độ (Ăn ít → Kèo chính → Ăn cao)</span>
               <span class="mono" style="color:var(--brand)">${hasAh ? esc(fmtAhMatchLabel(o.ah_line)) : "Chưa có"}</span>
             </div>
-            ${
-              hasAh
-                ? `<div class="hero-market-row">
-                    <div class="hero-market-cell ${o.ah_line < 0 ? "is-upper" : ""}">
-                      <span>${esc(m.home_short)} <span class="mono">(${fmtAhLine(o.ah_line)})</span></span>
-                      <strong>${fmtOdd(o.ah_h)} ${moveIndicator(o.ah_h, o.open_ah_h)}</strong>
-                    </div>
-                    <div class="hero-market-cell ${o.ah_line > 0 ? "is-upper" : ""}">
-                      <span>${esc(m.away_short)} <span class="mono">(${fmtAhLine(awayAhLine)})</span></span>
-                      <strong>${fmtOdd(o.ah_a)} ${moveIndicator(o.ah_a, o.open_ah_a)}</strong>
-                    </div>
-                  </div>`
-                : `<div style="font-size:12px;color:var(--ink-muted)">Chưa cập nhật kèo chấp cho trận này</div>`
-            }
+            ${ah3Html}
           </div>
 
-          <div class="hero-market-box">
-            <div class="hero-market-title">
-              <span>Tài / Xỉu (Over / Under)</span>
-              <span class="mono">${o.ou_line ? `Mốc ${o.ou_line}` : "Chưa có"}</span>
-            </div>
-            ${
-              o.ou_line
-                ? `<div class="hero-market-row">
+          ${
+            o.ou_line
+              ? `<div class="hero-market-box">
+                  <div class="hero-market-title">
+                    <span>Tài / Xỉu (Over / Under)</span>
+                    <span class="mono">Mốc ${o.ou_line}</span>
+                  </div>
+                  <div class="hero-market-row">
                     <div class="hero-market-cell">
                       <span>Tài (Over ${o.ou_line})</span>
                       <strong>${fmtOdd(o.over)}</strong>
@@ -611,16 +963,232 @@
                       <span>Xỉu (Under ${o.ou_line})</span>
                       <strong>${fmtOdd(o.under)}</strong>
                     </div>
-                  </div>`
-                : `<div style="font-size:12px;color:var(--ink-muted)">Chưa cập nhật kèo Tài/Xỉu</div>`
-            }
-          </div>
+                  </div>
+                </div>`
+              : ""
+          }
         </div>
 
         ${extras.length ? `<div class="hero-extra-odds">${extras.map((e) => `<span>${e}</span>`).join("")}</div>` : ""}
       </div>
     `;
   }
+
+  /* ================== LINEUP & LIVE EVENTS TAB ================== */
+
+  function renderPlayerEventsIcons(p) {
+    const icons = [];
+    for (const pl of p.plays || []) {
+      const clk = (pl.clock && pl.clock.displayValue) || "";
+      if (pl.scoringPlay) icons.push(`⚽${clk}`);
+      if (pl.ownGoal) icons.push(`⚽OG`);
+      if (pl.yellowCard) icons.push(`🟨${clk}`);
+      if (pl.redCard) icons.push(`🟥${clk}`);
+    }
+    if (p.subbedOut) icons.push("↓");
+    if (p.subbedIn) icons.push("↑");
+    return icons.join(" ");
+  }
+
+  function renderTeamRosterCard(rosterObj, fallbackName) {
+    const teamName = (rosterObj.team && rosterObj.team.displayName) || fallbackName;
+    const formation = rosterObj.formation || "";
+    const allPlayers = rosterObj.roster || [];
+    const starters = allPlayers
+      .filter((p) => p.starter)
+      .sort((a, b) => (Number(a.formationPlace) || 99) - (Number(b.formationPlace) || 99));
+    const subs = allPlayers.filter((p) => !p.starter);
+
+    const renderRow = (p) => {
+      const name = (p.athlete && (p.athlete.displayName || p.athlete.shortName)) || "Cầu thủ";
+      const jersey = p.jersey || "—";
+      const pos = posVN(p.position && p.position.abbreviation);
+      const evIcons = renderPlayerEventsIcons(p);
+      return `
+        <div class="player-row">
+          <div class="player-left">
+            <span class="jersey-num">${esc(jersey)}</span>
+            <span class="player-name">${esc(name)}</span>
+            <span class="pos-tag">${esc(pos)}</span>
+          </div>
+          ${evIcons ? `<span class="player-events mono">${esc(evIcons)}</span>` : ""}
+        </div>
+      `;
+    };
+
+    return `
+      <div class="lineup-card">
+        <div class="lineup-card-head">
+          <span>${esc(teamName)}</span>
+          ${formation ? `<span class="formation-badge">${esc(formation)}</span>` : ""}
+        </div>
+        <div class="lineup-subhead">Đội hình xuất phát (${starters.length})</div>
+        ${starters.length ? starters.map(renderRow).join("") : `<div class="player-row" style="color:var(--ink-muted)">Chưa có danh sách đá chính</div>`}
+        ${
+          subs.length
+            ? `<div class="lineup-subhead">Dự bị (${subs.length})</div>${subs.map(renderRow).join("")}`
+            : ""
+        }
+      </div>
+    `;
+  }
+
+  function renderBoxscoreStats(summaryData, m) {
+    const teams = (summaryData.boxscore && summaryData.boxscore.teams) || [];
+    if (teams.length < 2) return "";
+    const homeTeam = teams.find((t) => t.homeAway === "home") || teams[0];
+    const awayTeam = teams.find((t) => t.homeAway === "away") || teams[1];
+    const mapStats = (arr) => {
+      const mp = {};
+      for (const s of arr || []) mp[s.name] = s.displayValue;
+      return mp;
+    };
+    const hs = mapStats(homeTeam.statistics);
+    const as = mapStats(awayTeam.statistics);
+
+    const metrics = [
+      ["possessionPct", "Kiểm soát bóng (%)", true],
+      ["totalShots", "Tổng cú sút", false],
+      ["shotsOnTarget", "Sút trúng đích", false],
+      ["wonCorners", "Phạt góc", false],
+      ["foulsCommitted", "Phạm lỗi", false],
+      ["saves", "Cứu thua", false],
+    ];
+
+    const rows = metrics
+      .filter(([key]) => hs[key] !== undefined && as[key] !== undefined)
+      .map(([key, label, isPct]) => {
+        const hv = parseFloat(hs[key]) || 0;
+        const av = parseFloat(as[key]) || 0;
+        const tot = hv + av || 1;
+        const hp = isPct ? hv : (hv * 100) / tot;
+        const ap = isPct ? av : (av * 100) / tot;
+        return `
+          <div class="stat-row">
+            <div class="stat-nums">
+              <span class="mono">${esc(hs[key])}${isPct ? "%" : ""}</span>
+              <span style="color:var(--ink-muted)">${esc(label)}</span>
+              <span class="mono">${esc(as[key])}${isPct ? "%" : ""}</span>
+            </div>
+            <div class="stat-track">
+              <div class="stat-fill-h" style="width:${hp}%"></div>
+              <div class="stat-fill-a" style="width:${ap}%"></div>
+            </div>
+          </div>
+        `;
+      });
+
+    if (!rows.length) return "";
+    return `
+      <div class="stats-box">
+        <h4>Thống kê trận đấu (${esc(m.home_short)} vs ${esc(m.away_short)})</h4>
+        ${rows.join("")}
+      </div>
+    `;
+  }
+
+  function renderKeyEvents(summaryData) {
+    const events = (summaryData.keyEvents || []).filter((ev) => {
+      const t = ((ev.type && ev.type.text) || "").toLowerCase();
+      return (
+        ev.scoringPlay ||
+        t.includes("goal") ||
+        t.includes("penalty") ||
+        t.includes("red card") ||
+        t.includes("yellow card")
+      );
+    });
+    if (!events.length) return "";
+
+    const itemsHtml = events
+      .map((ev) => {
+        const clk = (ev.clock && ev.clock.displayValue) || "—";
+        const t = ((ev.type && ev.type.text) || "").toLowerCase();
+        let icon = "•";
+        if (ev.scoringPlay || t.includes("goal")) icon = "⚽";
+        else if (t.includes("red")) icon = "🟥";
+        else if (t.includes("yellow")) icon = "🟨";
+        else if (t.includes("penalty")) icon = "🎯";
+        const team = (ev.team && ev.team.displayName) || "";
+        return `
+          <div class="event-item">
+            <span class="event-min">${esc(clk)}</span>
+            <span>${icon}</span>
+            <div>${team ? `<strong>${esc(team)}:</strong> ` : ""}${esc(ev.text || (ev.type && ev.type.text) || "")}</div>
+          </div>
+        `;
+      })
+      .join("");
+
+    return `
+      <div class="events-box">
+        <h4>Diễn biến chính (Bàn thắng &amp; Thẻ phạt)</h4>
+        ${itemsHtml}
+      </div>
+    `;
+  }
+
+  function renderLineupTab(m) {
+    const entry = state.summaryCache.get(String(m.id));
+    const toolbar = `
+      <div class="lineup-toolbar">
+        <div style="font-size:12.5px;color:var(--ink-secondary)">
+          Đội hình xuất phát được cập nhật trực tiếp trước giờ bóng lăn ~45–60 phút
+        </div>
+        <button type="button" class="live-refresh-btn" id="reload-lineup-btn" ${entry && entry.loading ? "disabled" : ""}>
+          <span>${entry && entry.loading ? "Đang tải..." : "Tải lại đội hình & Live"}</span>
+        </button>
+      </div>
+    `;
+
+    if (!entry || (entry.loading && !entry.data)) {
+      return `${toolbar}<div class="empty-state" style="padding:36px 16px"><p>Đang tải đội hình xuất phát &amp; diễn biến trực tiếp từ ESPN...</p></div>`;
+    }
+
+    if (entry.error && !entry.data) {
+      return `${toolbar}<div class="empty-state" style="padding:32px 16px"><h3>Chưa tải được dữ liệu trận đấu</h3><p>${esc(entry.error)}</p></div>`;
+    }
+
+    const d = entry.data || {};
+    const rosters = d.rosters || [];
+    const hasLineups = rosters.some((r) => (r.roster || []).length > 0);
+    const eventsHtml = renderKeyEvents(d);
+    const statsHtml = renderBoxscoreStats(d, m);
+
+    let lineupHtml = "";
+    if (hasLineups) {
+      const homeR = rosters.find((r) => r.homeAway === "home") || rosters[0];
+      const awayR = rosters.find((r) => r.homeAway === "away") || rosters[1];
+      lineupHtml = `
+        <div class="lineup-grid">
+          ${homeR ? renderTeamRosterCard(homeR, m.home_name) : ""}
+          ${awayR ? renderTeamRosterCard(awayR, m.away_name) : ""}
+        </div>
+      `;
+    } else {
+      let countdownMsg = "Đội hình xuất phát chính thức chưa được công bố.";
+      if (m.ts_ms && m.state === "pre") {
+        const minsLeft = Math.round((m.ts_ms - Date.now()) / 60000);
+        if (minsLeft > 60) {
+          const hrs = Math.floor(minsLeft / 60);
+          const mins = minsLeft % 60;
+          countdownMsg = `Còn khoảng <strong>${hrs} giờ ${mins} phút</strong> nữa bóng lăn. Đội hình xuất phát thường được công bố trước trận ~45–60 phút.`;
+        } else if (minsLeft > 0) {
+          countdownMsg = `Còn <strong>${minsLeft} phút</strong> nữa bóng lăn — bấm "Tải lại đội hình & Live" để kiểm tra danh sách đá chính vừa công bố.`;
+        }
+      }
+      lineupHtml = `
+        <div class="empty-state" style="padding:32px 16px;margin-bottom:16px">
+          <h3>Chưa có đội hình xuất phát</h3>
+          <p>${countdownMsg}</p>
+        </div>
+      `;
+    }
+
+    return `${toolbar}${eventsHtml}${statsHtml}${lineupHtml}`;
+  }
+
+  /* ================== H2H, LAST 10 & COMPARE TABS ================== */
 
   function renderH2HTab(m) {
     const h2h = m.h2h || { summary: { total: 0 }, same_venue_summary: { total: 0 }, matches: [] };
@@ -662,7 +1230,7 @@
         <div class="kpi-box">
           <div class="kpi-label">Kèo Châu Á (${esc(m.home_short)})</div>
           <div class="kpi-value text-win">${sum.ah_total ? `${sum.ah_home_win_pct}%` : "—"}</div>
-          <div class="kpi-sub">Ăn ${sum.ah_home_wins} · Hòa ${sum.ah_pushes} · Thua ${sum.ah_away_wins} (${sum.ah_total} trận có kèo)</div>
+          <div class="kpi-sub">Ăn ${sum.ah_home_wins} · Hòa ${sum.ah_pushes} · Thua ${sum.ah_away_wins} (${sum.ah_total} trận)</div>
         </div>
         <div class="kpi-box">
           <div class="kpi-label">Cửa trên thắng kèo</div>
@@ -713,7 +1281,7 @@
               <span class="odd-pill ${winnerSide === "A" ? "hit" : ""}">${fmtOdd(item.odd_a)}</span>
             </td>
             <td class="cell-center" style="white-space:nowrap">${ahInfo}</td>
-            <td class="cell-center">${renderH2HAhOutcome(item)}</td>
+            <td class="cell-center">${renderH2HAhOutcome(item.ah_home_res)}</td>
           </tr>
         `;
       })
@@ -906,19 +1474,18 @@
 
     els.drawerLeague.innerHTML = `<span>${esc(m.flag)}</span><span>${esc(m.league_name)}</span><span style="color:var(--ink-muted)">· ${esc(m.country)}</span>`;
 
+    const hasHistoryTabs = !state.selectedIsResult && Boolean(m.h2h);
     const h2hCnt = (m.h2h && m.h2h.summary && m.h2h.summary.total) || 0;
     const h10Cnt = (m.home_last10 && m.home_last10.matches && m.home_last10.matches.length) || 0;
     const a10Cnt = (m.away_last10 && m.away_last10.matches && m.away_last10.matches.length) || 0;
 
-    let tabBody = "";
-    if (state.detailTab === "h2h") tabBody = renderH2HTab(m);
-    else if (state.detailTab === "home10") tabBody = renderLast10Tab(m.home_name, m.home_last10);
-    else if (state.detailTab === "away10") tabBody = renderLast10Tab(m.away_name, m.away_last10);
-    else tabBody = renderCompareTab(m);
-
-    els.drawerBody.innerHTML = `
-      ${renderHero(m)}
-      <div class="detail-tabs" role="tablist">
+    let tabsHtml = `
+      <button type="button" class="detail-tab ${state.detailTab === "lineup" ? "active" : ""}" data-tab="lineup">
+        Đội hình &amp; Diễn biến
+      </button>
+    `;
+    if (hasHistoryTabs) {
+      tabsHtml += `
         <button type="button" class="detail-tab ${state.detailTab === "h2h" ? "active" : ""}" data-tab="h2h">
           Đối đầu từ 2005 (${h2hCnt})
         </button>
@@ -931,7 +1498,19 @@
         <button type="button" class="detail-tab ${state.detailTab === "compare" ? "active" : ""}" data-tab="compare">
           So sánh 2 đội
         </button>
-      </div>
+      `;
+    }
+
+    let tabBody = "";
+    if (state.detailTab === "lineup" || !hasHistoryTabs) tabBody = renderLineupTab(m);
+    else if (state.detailTab === "h2h") tabBody = renderH2HTab(m);
+    else if (state.detailTab === "home10") tabBody = renderLast10Tab(m.home_name, m.home_last10);
+    else if (state.detailTab === "away10") tabBody = renderLast10Tab(m.away_name, m.away_last10);
+    else tabBody = renderCompareTab(m);
+
+    els.drawerBody.innerHTML = `
+      ${renderHero(m)}
+      <div class="detail-tabs" role="tablist">${tabsHtml}</div>
       <div id="detail-tab-panel">${tabBody}</div>
     `;
 
@@ -939,8 +1518,16 @@
       btn.addEventListener("click", () => {
         state.detailTab = btn.dataset.tab;
         renderDrawerContent();
+        if (state.detailTab === "lineup") {
+          fetchMatchSummary(m, false);
+        }
       });
     });
+
+    const reloadBtn = els.drawerBody.querySelector("#reload-lineup-btn");
+    if (reloadBtn) {
+      reloadBtn.addEventListener("click", () => fetchMatchSummary(m, true));
+    }
 
     els.drawerBody.querySelectorAll("[data-h2h-venue]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -952,6 +1539,7 @@
 
   function renderAll() {
     renderDayTabs();
+    renderResultsDateBar();
     renderMetaStrip();
     renderLeaguePills();
     renderMatches();
@@ -960,23 +1548,42 @@
   async function loadData() {
     if (window.__BDS_DATA__) {
       state.data = window.__BDS_DATA__;
-      renderAll();
-      return;
+    } else {
+      try {
+        const res = await fetch("data/today.json", { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        state.data = await res.json();
+      } catch (err) {
+        els.matchesRoot.innerHTML = `
+          <div class="empty-state">
+            <h3>Chưa tải được dữ liệu trận đấu</h3>
+            <p>Hãy chạy lệnh <code>python3 scripts/update_bds.py</code> (hoặc <code>/updatebds</code>) để cập nhật dữ liệu mới nhất.</p>
+            <p style="font-size:12px;color:var(--ink-muted)">Chi tiết lỗi: ${esc(err.message)}</p>
+          </div>
+        `;
+        return;
+      }
     }
-    try {
-      const res = await fetch("data/today.json", { cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      state.data = await res.json();
-      renderAll();
-    } catch (err) {
-      els.matchesRoot.innerHTML = `
-        <div class="empty-state">
-          <h3>Chưa tải được dữ liệu trận đấu</h3>
-          <p>Hãy chạy lệnh <code>python3 scripts/update_bds.py</code> (hoặc <code>/updatebds</code>) để cập nhật dữ liệu mới nhất.</p>
-          <p style="font-size:12px;color:var(--ink-muted)">Chi tiết lỗi: ${esc(err.message)}</p>
-        </div>
-      `;
+
+    if (window.__BDS_RESULTS__) {
+      state.resultsData = window.__BDS_RESULTS__;
+    } else {
+      try {
+        const rres = await fetch("data/results_10d.json", { cache: "no-store" });
+        if (rres.ok) state.resultsData = await rres.json();
+      } catch (_) {
+        state.resultsData = { days: [] };
+      }
     }
+
+    renderAll();
+    // Immediately sync live scores & status from ESPN on load, then every 45 seconds
+    syncLiveScores(false);
+    setInterval(() => {
+      if (!document.hidden && state.viewMode === "upcoming") {
+        syncLiveScores(false);
+      }
+    }, 45000);
   }
 
   function bindGlobalEvents() {
@@ -990,6 +1597,7 @@
       renderMatches();
     });
 
+    els.liveRefreshBtn.addEventListener("click", () => syncLiveScores(true));
     els.drawerClose.addEventListener("click", closeDrawer);
     els.drawerBackdrop.addEventListener("click", closeDrawer);
     document.addEventListener("keydown", (e) => {

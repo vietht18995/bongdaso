@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Bóng Đá Số Châu Âu — Lịch Thi Đấu, Tỷ Lệ 1X2, Kèo Châu Á &amp; Lịch Sử Từ 2005</title>
-  <meta name="description" content="Cập nhật lịch thi đấu bóng đá châu Âu hôm nay, tỷ lệ cược châu Âu (1X2), kèo châu Á (Handicap), lịch sử đối đầu từ năm 2005 và thống kê phong độ 10 trận gần nhất kèm tỷ lệ thắng thua kèo." />
+  <title>Bóng Đá Số Châu Âu — Lịch Đấu, Live, 1X2, Kèo Châu Á 3 Độ &amp; Kết Quả 10 Ngày</title>
+  <meta name="description" content="Cập nhật lịch thi đấu bóng đá châu Âu hôm nay, tỉ số trực tiếp Live, đội hình xuất phát trước trận 45 phút, tỷ lệ cược châu Âu (1X2), kèo châu Á 3 độ, lịch sử đối đầu từ năm 2005 và kết quả 10 ngày gần nhất." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700;800&display=swap" rel="stylesheet" />
@@ -13,30 +13,41 @@
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">1X2</div>
-        <div>
-          <h1 class="brand-title">Bóng Đá Số Châu Âu</h1>
-          <div class="brand-sub" id="subtitle-meta">Lịch đấu · Tỷ lệ Châu Âu 1X2 &amp; Kèo Châu Á · Lịch sử 2005–2026</div>
+      <div class="topbar-brand-row">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">1X2</div>
+          <div>
+            <h1 class="brand-title">Bóng Đá Số Châu Âu</h1>
+            <div class="brand-sub" id="subtitle-meta">Lịch đấu · Live · 1X2 &amp; Kèo Châu Á 3 độ · Lịch sử từ 2005</div>
+          </div>
         </div>
-      </div>
-
-      <div class="topbar-controls">
-        <nav class="day-tabs" id="day-tabs" aria-label="Chọn ngày thi đấu"></nav>
         <button class="icon-btn" id="theme-toggle" type="button" aria-label="Đổi giao diện sáng tối">
           <span id="theme-label">Tối</span>
         </button>
+      </div>
+
+      <div class="topbar-controls">
+        <nav class="day-tabs" id="day-tabs" aria-label="Chọn ngày hoặc kết quả"></nav>
       </div>
     </div>
   </header>
 
   <main class="container">
-    <section class="meta-strip" aria-label="Thông tin cập nhật">
+    <section class="meta-strip" aria-label="Thông tin cập nhật và trạng thái Live">
       <div class="meta-items" id="meta-items">
         <span class="meta-item">Đang tải dữ liệu...</span>
       </div>
-      <span class="meta-hint">Nhấn vào bất kỳ trận đấu nào để xem Đối đầu từ 2005 &amp; 10 trận gần nhất (1X2 + Châu Á)</span>
+      <div class="meta-actions">
+        <span class="live-status-text" id="live-status-text"></span>
+        <button type="button" class="live-refresh-btn" id="live-refresh-btn" title="Đồng bộ tỉ số Live và trạng thái trận đấu trực tiếp từ ESPN">
+          <span class="live-dot-static" id="live-indicator-dot"></span>
+          <span>Cập nhật Live</span>
+        </button>
+      </div>
     </section>
+
+    <!-- 10-day results date selector (only visible in Results mode) -->
+    <nav class="results-date-bar" id="results-date-bar" aria-label="Chọn ngày trong 10 ngày gần nhất" style="display:none"></nav>
 
     <section class="toolbar" aria-label="Tìm kiếm và sắp xếp">
       <div class="search-wrap">
@@ -48,7 +59,7 @@
           type="search"
           id="search-input"
           class="search-input"
-          placeholder="Tìm đội bóng hoặc giải đấu (vd: Bayern, PSG, Roma)..."
+          placeholder="Tìm đội bóng hoặc giải đấu (vd: Arsenal, Bayern, Real)..."
           autocomplete="off"
         />
       </div>
@@ -70,7 +81,7 @@
 
   <footer class="footer">
     <div id="footer-info">
-      Nguồn dữ liệu: Lịch thi đấu, tỷ lệ Châu Âu (1X2) &amp; Kèo Châu Á (Handicap) trực tiếp · Kho lịch sử Châu Âu từ năm 2005 (football-data.co.uk).
+      Nguồn dữ liệu: Tỉ số Live, đội hình xuất phát &amp; tỷ lệ Châu Âu 1X2 / Kèo Châu Á 3 độ · Kho lịch sử Châu Âu từ năm 2005 (football-data.co.uk).
     </div>
   </footer>
 
@@ -85,6 +96,7 @@
   </aside>
 
   <script src="data/today_data.js"></script>
+  <script src="data/results_10d.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
