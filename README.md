@@ -33,5 +33,5 @@ python3 scripts/update_bds.py
 python3 scripts/build_history.py --force
 ```
 
-### 3. Tự động cập nhật trên GitHub Actions
-Workflow [`.github/workflows/update-daily.yml`](.github/workflows/update-daily.yml) tự động chạy 2 lần/ngày lúc **08:00** và **20:00 (GMT+7)**, đồng thời hỗ trợ bấm **Run workflow** thủ công bất cứ lúc nào ngay trên GitHub.
+### 3. Tự động cập nhật hằng ngày trên GitHub Actions
+Workflow [`.github/workflows/update-daily.yml`](.github/workflows/update-daily.yml) tự động chạy vào lúc **09:00 sáng (GMT+7)** hằng ngày (`0 2 * * *` UTC), cập nhật đầy đủ tỷ lệ **Châu Âu (1X2)** + **Kèo Châu Á (Handicap)** và đẩy thẳng lên GitHub Pages, đồng thời hỗ trợ bấm **Run workflow** thủ công bất cứ lúc nào ngay trên GitHub.
