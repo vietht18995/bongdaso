@@ -1977,8 +1977,8 @@ select {
 
 @media (max-width: 720px) {
   .topbar-inner {
-    padding: 10px 12px;
-    gap: 8px;
+    padding: 8px 10px;
+    gap: 6px;
   }
   .topbar-controls {
     width: 100%;
@@ -1990,31 +1990,150 @@ select {
   }
   .day-tab {
     justify-content: center;
-    padding: 6px 6px;
-    font-size: 12px;
+    padding: 5px 4px;
+    font-size: 11.5px;
     gap: 4px;
   }
   .container {
-    padding: 12px 12px 48px;
+    padding: 8px 8px 40px;
+  }
+  .meta-strip {
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    font-size: 11.5px;
+    gap: 6px;
+  }
+  .toolbar {
+    margin-bottom: 8px;
+    gap: 8px;
+  }
+  .league-pills {
+    margin-bottom: 10px;
+  }
+  .league-group {
+    border-radius: 10px;
+    margin-bottom: 10px;
   }
   .league-header {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr) 104px 78px;
+    gap: 6px;
+    padding: 7px 8px;
   }
-  .league-header .col-head-group,
+  .league-header .col-head-group {
+    gap: 2px;
+    font-size: 9.5px;
+  }
   .league-header .col-head-single {
+    font-size: 9.5px;
+  }
+  .league-header .hide-md {
     display: none;
   }
+  .league-name {
+    font-size: 12.5px;
+  }
+  .league-country {
+    font-size: 11px;
+  }
   .match-row {
-    grid-template-columns: 1fr;
-    gap: 10px;
-    padding: 12px;
+    grid-template-columns: minmax(0, 1fr) 104px 78px;
+    gap: 6px;
+    padding: 7px 8px;
   }
   .match-left {
-    grid-template-columns: 56px 1fr;
-    gap: 10px;
+    grid-template-columns: 36px minmax(0, 1fr);
+    gap: 6px;
+  }
+  .match-time-col {
+    padding-right: 6px;
+  }
+  .kickoff-hm {
+    font-size: 11px;
+  }
+  .kickoff-date {
+    display: none;
+  }
+  .status-badge {
+    font-size: 9px;
+    padding: 1px 4px;
+    margin-top: 2px;
+  }
+  .teams-col {
+    gap: 3px;
+  }
+  .team-id {
+    gap: 5px;
+  }
+  .team-logo,
+  .team-logo-fallback {
+    width: 15px;
+    height: 15px;
+    font-size: 8px;
+  }
+  .team-name {
+    font-size: 12px;
+  }
+  .score-num {
+    font-size: 13px;
+    min-width: 13px;
   }
   .mini-form {
     display: none;
+  }
+  .odds-1x2 {
+    gap: 2px;
+  }
+  .odd-box {
+    padding: 3px 1px;
+    min-height: 36px;
+    border-radius: 5px;
+  }
+  .odd-val {
+    font-size: 10.5px;
+  }
+  .odd-val .move-up,
+  .odd-val .move-down {
+    display: none;
+  }
+  .odd-sub {
+    display: none;
+  }
+  .ah-col {
+    padding: 3px 4px !important;
+    min-height: 36px;
+    border-radius: 5px;
+  }
+  .ah-line-label {
+    font-size: 10px;
+  }
+  .ah-odds-pair {
+    font-size: 9.5px;
+    gap: 3px;
+    margin-top: 2px;
+  }
+  .ah-tier-row:not(.is-main) {
+    display: none;
+  }
+  .ah-tier-row.is-main {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    padding: 2px 3px;
+    background: transparent;
+  }
+  .ah-tier-row.is-main .ah-tier-tag {
+    display: none;
+  }
+  .ah-tier-row.is-main .ah-tier-line {
+    font-size: 10px;
+    line-height: 1.15;
+  }
+  .ah-tier-row.is-main .ah-tier-odds {
+    font-size: 9.5px;
+    line-height: 1.15;
+    text-align: center;
+    color: var(--ink-secondary);
   }
   .hero-teams {
     grid-template-columns: 1fr auto 1fr;
