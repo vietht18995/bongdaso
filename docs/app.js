@@ -14,6 +14,9 @@
     selectedIsResult: false,
     detailTab: "h2h", // lineup | h2h | home10 | away10 | compare
     h2hSameVenue: false,
+    teamView: null, // { id, name, shortName, logo, leagueSlug, leagueName, dateUtc, last10, prevMatch, prevIsResult }
+    teamTab: "upcoming", // upcoming | history
+    teamCache: new Map(), // teamId -> { loading, error, info, upcoming, finished, fetchedAt }
     liveRefreshing: false,
     lastLiveSync: null,
     summaryCache: new Map(), // matchId -> { loading, error, data, fetchedAt }
@@ -262,6 +265,8 @@
               const ac = comps.find((c) => c.homeAway === "away");
               const hs = newState !== "pre" && hc && /^\d+$/.test(String(hc.score)) ? Number(hc.score) : m.home_score;
               const as = newState !== "pre" && ac && /^\d+$/.test(String(ac.score)) ? Number(ac.score) : m.away_score;
+              if (!m.home_id && hc && hc.team && hc.team.id) m.home_id = String(hc.team.id);
+              if (!m.away_id && ac && ac.team && ac.team.id) m.away_id = String(ac.team.id);
 
               if (m.state !== newState || m.status_detail !== newDetail || m.home_score !== hs || m.away_score !== as) {
                 m.state = newState;
@@ -651,7 +656,7 @@
           </div>
           <div class="teams-col">
             <div class="team-line">
-              <div class="team-id">
+              <div class="team-id team-clickable" data-team-side="home" title="Xem thông tin, lịch sắp tới & lịch sử ${esc(m.home_name)}">
                 ${renderLogo(m.home_logo, m.home_name)}
                 <span class="team-name" style="${homeBold}">${esc(m.home_name)}</span>
               </div>
@@ -661,7 +666,7 @@
               </div>
             </div>
             <div class="team-line">
-              <div class="team-id">
+              <div class="team-id team-clickable" data-team-side="away" title="Xem thông tin, lịch sắp tới & lịch sử ${esc(m.away_name)}">
                 ${renderLogo(m.away_logo, m.away_name)}
                 <span class="team-name" style="${awayBold}">${esc(m.away_name)}</span>
               </div>
@@ -780,6 +785,15 @@
         const m = matchById.get(String(row.dataset.matchId));
         if (m) openDrawer(m, state.viewMode === "results");
       };
+      row.querySelectorAll(".team-clickable[data-team-side]").forEach((tEl) => {
+        tEl.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const m = matchById.get(String(row.dataset.matchId));
+          if (!m) return;
+          const side = tEl.dataset.teamSide;
+          openTeamProfile(buildTeamCtxFromMatch(m, side, null, false));
+        });
+      });
       row.addEventListener("click", open);
       row.addEventListener("keydown", (e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -838,6 +852,7 @@
   /* ================== MATCH DETAIL DRAWER ================== */
 
   function openDrawer(match, isResult = false) {
+    state.teamView = null;
     state.selectedMatch = match;
     state.selectedIsResult = isResult;
     // Open directly to Lineup/Events for finished/live matches or Results view; H2H for upcoming matches
@@ -859,6 +874,7 @@
     els.drawer.classList.remove("open");
     document.body.style.overflow = "";
     state.selectedMatch = null;
+    state.teamView = null;
   }
 
   function renderHero(m) {
@@ -926,11 +942,12 @@
     return `
       <div class="hero-card">
         <div class="hero-teams">
-          <div class="hero-team">
+          <button type="button" class="hero-team-btn team-clickable" data-hero-team="home" title="Xem hồ sơ, lịch sắp tới & lịch sử ${esc(m.home_name)}">
             ${m.home_logo ? `<img src="${esc(m.home_logo)}" alt="${esc(m.home_name)}" />` : ""}
             <div class="hero-team-name" id="drawer-title">${esc(m.home_name)}</div>
             <div class="hero-role">Sân nhà (1)</div>
-          </div>
+            <div class="hero-team-tap-hint">Hồ sơ &amp; lịch đấu ›</div>
+          </button>
           <div class="hero-center">
             ${
               showScores
@@ -946,11 +963,12 @@
                 : ""
             }
           </div>
-          <div class="hero-team">
+          <button type="button" class="hero-team-btn team-clickable" data-hero-team="away" title="Xem hồ sơ, lịch sắp tới & lịch sử ${esc(m.away_name)}">
             ${m.away_logo ? `<img src="${esc(m.away_logo)}" alt="${esc(m.away_name)}" />` : ""}
             <div class="hero-team-name">${esc(m.away_name)}</div>
             <div class="hero-role">Sân khách (2)</div>
-          </div>
+            <div class="hero-team-tap-hint">Hồ sơ &amp; lịch đấu ›</div>
+          </button>
         </div>
 
         <div class="hero-odds-grid">
@@ -1658,7 +1676,372 @@
     `;
   }
 
+  function findLast10ByTeamName(teamName) {
+    const days = (state.data && state.data.days) || [];
+    const target = (teamName || "").toLowerCase();
+    for (const d of days) {
+      for (const m of d.matches || []) {
+        if ((m.home_name || "").toLowerCase() === target || (m.home_short || "").toLowerCase() === target) {
+          if (m.home_last10 && m.home_last10.matches && m.home_last10.matches.length) return m.home_last10;
+        }
+        if ((m.away_name || "").toLowerCase() === target || (m.away_short || "").toLowerCase() === target) {
+          if (m.away_last10 && m.away_last10.matches && m.away_last10.matches.length) return m.away_last10;
+        }
+      }
+    }
+    return null;
+  }
+
+  function buildTeamCtxFromMatch(m, side, prevMatch, prevIsResult) {
+    const isHome = side === "home";
+    const name = isHome ? m.home_name : m.away_name;
+    return {
+      id: (isHome ? m.home_id : m.away_id) || "",
+      name,
+      shortName: isHome ? m.home_short : m.away_short,
+      logo: isHome ? m.home_logo : m.away_logo,
+      leagueSlug: m.league_slug,
+      leagueName: m.league_name,
+      country: m.country || "",
+      flag: m.flag || "",
+      dateUtc: m.date_utc || "",
+      last10: (isHome ? m.home_last10 : m.away_last10) || findLast10ByTeamName(name),
+      prevMatch: prevMatch || null,
+      prevIsResult: Boolean(prevIsResult),
+    };
+  }
+
+  function parseScheduleEvents(events, teamId, isUpcoming) {
+    const out = [];
+    for (const ev of events || []) {
+      const comp = (ev.competitions || [])[0];
+      if (!comp) continue;
+      const stType = (comp.status && comp.status.type) || {};
+      const evState = stType.state || "pre";
+      if (isUpcoming && evState === "post") continue;
+      if (!isUpcoming && evState !== "post") continue;
+
+      const comps = comp.competitors || [];
+      const me = comps.find((c) => c.team && String(c.team.id) === String(teamId));
+      const opp = comps.find((c) => c.team && String(c.team.id) !== String(teamId)) || comps[0];
+      if (!opp || !opp.team) continue;
+
+      const isHome = me ? me.homeAway === "home" : true;
+      const dtUtc = ev.date ? new Date(ev.date) : null;
+      let dateVn = "—";
+      let timeVn = "—";
+      let tsMs = 0;
+      if (dtUtc && !Number.isNaN(dtUtc.getTime())) {
+        tsMs = dtUtc.getTime();
+        const vnDt = new Date(tsMs + 7 * 3600 * 1000);
+        const dd = String(vnDt.getUTCDate()).padStart(2, "0");
+        const mm = String(vnDt.getUTCMonth() + 1).padStart(2, "0");
+        const yy = String(vnDt.getUTCFullYear()).slice(2);
+        const hh = String(vnDt.getUTCHours()).padStart(2, "0");
+        const mi = String(vnDt.getUTCMinutes()).padStart(2, "0");
+        dateVn = `${dd}/${mm}/${yy}`;
+        timeVn = `${hh}:${mi}`;
+      }
+
+      const myScore = me && me.score ? Number(me.score.displayValue ?? me.score.value ?? me.score) : null;
+      const oppScore = opp.score ? Number(opp.score.displayValue ?? opp.score.value ?? opp.score) : null;
+      let res = null;
+      if (!isUpcoming && Number.isFinite(myScore) && Number.isFinite(oppScore)) {
+        res = myScore > oppScore ? "W" : myScore < oppScore ? "L" : "D";
+      }
+
+      const lgObj = ev.league || {};
+      out.push({
+        id: String(ev.id || ""),
+        tsMs,
+        dateVn,
+        timeVn,
+        isHome,
+        oppId: String(opp.team.id || ""),
+        oppName: opp.team.displayName || opp.team.shortDisplayName || "Đối thủ",
+        oppShort: opp.team.shortDisplayName || opp.team.displayName || "Đối thủ",
+        oppLogo: opp.team.logo || (opp.team.logos && opp.team.logos[0] && opp.team.logos[0].href) || "",
+        leagueName: lgObj.shortName || lgObj.name || "",
+        leagueSlug: lgObj.slug || "",
+        myScore: Number.isFinite(myScore) ? myScore : null,
+        oppScore: Number.isFinite(oppScore) ? oppScore : null,
+        result: res,
+        statusDetail: stType.shortDetail || "",
+      });
+    }
+    if (isUpcoming) {
+      out.sort((a, b) => a.tsMs - b.tsMs);
+    } else {
+      out.sort((a, b) => b.tsMs - a.tsMs);
+    }
+    return out;
+  }
+
+  async function resolveMissingTeamId(ctx) {
+    if (ctx.id) return ctx.id;
+    // Try summaryCache first, then scoreboard for that date
+    const dateYmd = (ctx.dateUtc || "").replace(/-/g, "");
+    if (!ctx.leagueSlug || !dateYmd) return "";
+    try {
+      const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${ctx.leagueSlug}/scoreboard?dates=${dateYmd}`;
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) return "";
+      const json = await res.json();
+      const target = (ctx.name || "").toLowerCase();
+      for (const ev of json.events || []) {
+        const comp = (ev.competitions || [])[0];
+        for (const c of (comp && comp.competitors) || []) {
+          const t = c.team || {};
+          if ((t.displayName || "").toLowerCase() === target || (t.shortDisplayName || "").toLowerCase() === target) {
+            return String(t.id || "");
+          }
+        }
+      }
+    } catch (_) {}
+    return "";
+  }
+
+  async function fetchTeamSchedule(ctx, force = false) {
+    const tid = await resolveMissingTeamId(ctx);
+    ctx.id = tid;
+    if (!tid) {
+      state.teamCache.set(`name:${ctx.name}`, { loading: false, error: "Không tìm thấy mã đội bóng trên ESPN.", info: null, upcoming: [], finished: [], fetchedAt: Date.now() });
+      if (state.teamView && state.teamView.name === ctx.name) renderDrawerContent();
+      return;
+    }
+
+    const cacheKey = `${ctx.leagueSlug}:${tid}`;
+    const cached = state.teamCache.get(cacheKey);
+    if (!force && cached && !cached.loading && cached.info && Date.now() - cached.fetchedAt < 120000) {
+      return;
+    }
+    state.teamCache.set(cacheKey, { loading: true, error: null, info: cached ? cached.info : null, upcoming: [], finished: [], fetchedAt: Date.now() });
+    if (state.teamView && state.teamView.id === tid) renderDrawerContent();
+
+    try {
+      const base = `https://site.api.espn.com/apis/site/v2/sports/soccer/${ctx.leagueSlug}/teams/${encodeURIComponent(tid)}/schedule`;
+      const [pastRes, fixRes] = await Promise.all([
+        fetch(base, { cache: "no-store" }),
+        fetch(`${base}?fixture=true`, { cache: "no-store" }),
+      ]);
+      if (!pastRes.ok && !fixRes.ok) throw new Error(`HTTP ${pastRes.status}`);
+      const pastJson = pastRes.ok ? await pastRes.json() : {};
+      const fixJson = fixRes.ok ? await fixRes.json() : {};
+      const teamInfo = pastJson.team || fixJson.team || {};
+
+      const finished = parseScheduleEvents(pastJson.events || [], tid, false);
+      const upcoming = parseScheduleEvents(fixJson.events || [], tid, true);
+
+      state.teamCache.set(cacheKey, {
+        loading: false,
+        error: null,
+        info: teamInfo,
+        upcoming,
+        finished,
+        fetchedAt: Date.now(),
+      });
+    } catch (err) {
+      state.teamCache.set(cacheKey, {
+        loading: false,
+        error: err.message,
+        info: null,
+        upcoming: [],
+        finished: [],
+        fetchedAt: Date.now(),
+      });
+    }
+
+    if (state.teamView && state.teamView.id === tid) {
+      renderDrawerContent();
+    }
+  }
+
+  function openTeamProfile(ctx) {
+    state.teamView = ctx;
+    state.teamTab = "upcoming";
+    renderDrawerContent();
+    els.drawerBackdrop.classList.add("open");
+    els.drawer.classList.add("open");
+    document.body.style.overflow = "hidden";
+    fetchTeamSchedule(ctx, false);
+  }
+
+  function renderTeamScheduleRows(items, isUpcoming) {
+    if (!items.length) {
+      return `<div class="empty-state" style="padding:28px 16px"><p>${isUpcoming ? "Chưa có lịch thi đấu sắp tới." : "Chưa có dữ liệu trận đã đá trong mùa này."}</p></div>`;
+    }
+    const rowsHtml = items
+      .map((it) => {
+        const venueHtml = it.isHome
+          ? `<span class="venue-tag home"><span class="hide-sm">S.Nhà</span><span class="show-sm">N</span></span>`
+          : `<span class="venue-tag"><span class="hide-sm">Khách</span><span class="show-sm">K</span></span>`;
+        const scoreCell = isUpcoming
+          ? `<span class="mono" style="font-weight:700;color:var(--brand)">${esc(it.timeVn)}</span>`
+          : `<span class="dot-res res-${it.result || "D"}" style="display:inline-grid;margin-right:4px">${resLetterVN(it.result)}</span><strong class="mono">${it.myScore !== null ? `${it.myScore}-${it.oppScore}` : "—"}</strong>`;
+
+        return `
+          <tr>
+            <td class="mono" style="white-space:nowrap;width:74px">
+              <div>${esc(it.dateVn)}</div>
+              <div style="font-size:10px;color:var(--ink-muted)">${esc(it.leagueName || "")}</div>
+            </td>
+            <td>
+              ${venueHtml}
+              <button type="button" class="sched-opp-btn" data-opp-id="${esc(it.oppId)}" data-opp-name="${esc(it.oppName)}" data-opp-short="${esc(it.oppShort)}" data-opp-logo="${esc(it.oppLogo)}" data-opp-league="${esc(it.leagueSlug || "")}">${esc(it.oppName)}</button>
+            </td>
+            <td class="cell-center" style="white-space:nowrap;width:72px">${scoreCell}</td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    return `
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Ngày / Giải</th>
+              <th>Đối thủ</th>
+              <th class="cell-center">${isUpcoming ? "Giờ (VN)" : "Tỉ số"}</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function renderTeamProfileDrawer(ctx) {
+    els.drawerLeague.innerHTML = `<span>${esc(ctx.flag || "⚽")}</span><span>Hồ sơ Đội bóng</span>${ctx.leagueName ? `<span style="color:var(--ink-muted)">· ${esc(ctx.leagueName)}</span>` : ""}`;
+
+    const cacheKey = ctx.id ? `${ctx.leagueSlug}:${ctx.id}` : `name:${ctx.name}`;
+    const entry = state.teamCache.get(cacheKey);
+    const info = (entry && entry.info) || {};
+    const displayName = info.displayName || ctx.name;
+    const logo = info.logo || ctx.logo;
+    const standing = info.standingSummary || "";
+    const record = info.recordSummary || "";
+    const season = info.seasonSummary || "";
+
+    const upcoming = (entry && entry.upcoming) || [];
+    const finished = (entry && entry.finished) || [];
+    const last10Sum = (ctx.last10 && ctx.last10.summary) || null;
+
+    const backBar = `
+      <div class="team-back-bar">
+        ${
+          ctx.prevMatch
+            ? `<button type="button" class="team-back-btn" id="team-back-btn">← Quay lại trận đấu</button>`
+            : `<span></span>`
+        }
+        <button type="button" class="live-refresh-btn" id="team-reload-btn" ${entry && entry.loading ? "disabled" : ""}>
+          <span>${entry && entry.loading ? "Đang tải..." : "Làm mới dữ liệu"}</span>
+        </button>
+      </div>
+    `;
+
+    const hero = `
+      <div class="team-profile-hero">
+        ${logo ? `<img class="team-profile-logo" src="${esc(logo)}" alt="${esc(displayName)}" />` : ""}
+        <div class="team-profile-info">
+          <h2 class="team-profile-name" id="drawer-title">${esc(displayName)}</h2>
+          <div class="team-profile-meta">
+            ${standing ? `<span class="team-profile-badge">🏆 ${esc(standing)}</span>` : ""}
+            ${record ? `<span>Thành tích mùa: <strong class="mono">${esc(record)}</strong></span>` : ""}
+            ${season ? `<span>Mùa: <strong>${esc(season)}</strong></span>` : ""}
+          </div>
+          ${
+            last10Sum
+              ? `<div class="team-profile-meta" style="margin-top:8px">
+                  <span>10 trận gần nhất: <strong>${last10Sum.wins}T-${last10Sum.draws}H-${last10Sum.losses}B</strong> (${last10Sum.win_pct}%)</span>
+                  <span>Kèo Á: <strong class="${last10Sum.ah_profit >= 0 ? "text-win" : "text-loss"}">${last10Sum.ah_win_pct}% (${fmtSigned(last10Sum.ah_profit, "u")})</strong></span>
+                </div>`
+              : ""
+          }
+        </div>
+      </div>
+    `;
+
+    const tabs = `
+      <div class="detail-tabs" role="tablist">
+        <button type="button" class="detail-tab ${state.teamTab === "upcoming" ? "active" : ""}" data-team-tab="upcoming">
+          Lịch sắp tới (${upcoming.length})
+        </button>
+        <button type="button" class="detail-tab ${state.teamTab === "history" ? "active" : ""}" data-team-tab="history">
+          Lịch sử đấu (${finished.length})
+        </button>
+      </div>
+    `;
+
+    let bodyHtml = "";
+    if (!entry || (entry.loading && !entry.info)) {
+      bodyHtml = `<div class="empty-state" style="padding:36px 16px"><p>Đang tải thông tin, lịch sắp tới &amp; lịch sử đấu của ${esc(displayName)}...</p></div>`;
+    } else if (entry.error && !entry.info) {
+      bodyHtml = `<div class="empty-state" style="padding:32px 16px"><h3>Chưa tải được dữ liệu đội bóng</h3><p>${esc(entry.error)}</p></div>`;
+    } else if (state.teamTab === "upcoming") {
+      bodyHtml = renderTeamScheduleRows(upcoming, true);
+    } else {
+      const seasonListHtml = renderTeamScheduleRows(finished, false);
+      const last10Html = ctx.last10
+        ? `<div style="margin-top:16px"><h4 style="margin:0 0 10px;font-size:13px;color:var(--ink-secondary)">Thống kê 10 trận VĐQG gần nhất (kèm Kèo 1X2 &amp; Kèo Châu Á)</h4>${renderLast10Tab(displayName, ctx.last10)}</div>`
+        : "";
+      bodyHtml = `${seasonListHtml}${last10Html}`;
+    }
+
+    els.drawerBody.innerHTML = `${backBar}${hero}${tabs}${bodyHtml}`;
+
+    const backBtn = els.drawerBody.querySelector("#team-back-btn");
+    if (backBtn) {
+      backBtn.addEventListener("click", () => {
+        state.teamView = null;
+        if (ctx.prevMatch) {
+          state.selectedMatch = ctx.prevMatch;
+          state.selectedIsResult = ctx.prevIsResult;
+          renderDrawerContent();
+        } else {
+          closeDrawer();
+        }
+      });
+    }
+
+    const reloadBtn = els.drawerBody.querySelector("#team-reload-btn");
+    if (reloadBtn) {
+      reloadBtn.addEventListener("click", () => fetchTeamSchedule(ctx, true));
+    }
+
+    els.drawerBody.querySelectorAll("[data-team-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.teamTab = btn.dataset.teamTab;
+        renderDrawerContent();
+      });
+    });
+
+    els.drawerBody.querySelectorAll(".sched-opp-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const oppName = btn.dataset.oppName;
+        openTeamProfile({
+          id: btn.dataset.oppId || "",
+          name: oppName,
+          shortName: btn.dataset.oppShort || oppName,
+          logo: btn.dataset.oppLogo || "",
+          leagueSlug: btn.dataset.oppLeague || ctx.leagueSlug,
+          leagueName: ctx.leagueName,
+          flag: ctx.flag,
+          dateUtc: "",
+          last10: findLast10ByTeamName(oppName),
+          prevMatch: ctx.prevMatch,
+          prevIsResult: ctx.prevIsResult,
+        });
+      });
+    });
+  }
+
   function renderDrawerContent() {
+    if (state.teamView) {
+      renderTeamProfileDrawer(state.teamView);
+      return;
+    }
+
     const m = state.selectedMatch;
     if (!m) return;
 
@@ -1703,6 +2086,12 @@
       <div class="detail-tabs" role="tablist">${tabsHtml}</div>
       <div id="detail-tab-panel">${tabBody}</div>
     `;
+
+    els.drawerBody.querySelectorAll("[data-hero-team]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        openTeamProfile(buildTeamCtxFromMatch(m, btn.dataset.heroTeam, m, state.selectedIsResult));
+      });
+    });
 
     els.drawerBody.querySelectorAll(".detail-tab").forEach((btn) => {
       btn.addEventListener("click", () => {
