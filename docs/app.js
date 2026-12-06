@@ -413,6 +413,44 @@
     `;
   }
 
+  const LEAGUE_ORDER = [
+    "eng.1",
+    "esp.1",
+    "ger.1",
+    "ita.1",
+    "fra.1",
+    "uefa.champions",
+    "uefa.europa",
+    "uefa.europa.conf",
+    "ned.1",
+    "por.1",
+    "bel.1",
+    "tur.1",
+    "sco.1",
+    "gre.1",
+    "eng.2",
+    "esp.2",
+    "ger.2",
+    "ita.2",
+    "fra.2",
+    "eng.3",
+    "eng.4",
+    "sco.2",
+  ];
+
+  function leagueRank(slug, tier) {
+    const idx = LEAGUE_ORDER.indexOf(slug);
+    return idx !== -1 ? idx : 100 + (tier || 9);
+  }
+
+  function matchTimeBucket(m) {
+    // Live first (0), upcoming next (1), finished last (2) in upcoming mode
+    if (state.viewMode === "results") return 0;
+    if (m.state === "in") return 0;
+    if (m.state === "pre") return 1;
+    return 2;
+  }
+
   function renderLeaguePills() {
     const day = getActiveDay();
     const matches = (day && day.matches) || [];
@@ -449,7 +487,7 @@
     const sortedLeagues = Array.from(counts.keys()).sort((a, b) => {
       const ma = meta.get(a);
       const mb = meta.get(b);
-      return ma.tier - mb.tier || ma.name.localeCompare(mb.name);
+      return leagueRank(a, ma.tier) - leagueRank(b, mb.tier) || ma.name.localeCompare(mb.name);
     });
 
     for (const slug of sortedLeagues) {
@@ -496,7 +534,7 @@
 
     const sorted = [...filtered];
     if (state.sortBy === "time") {
-      sorted.sort((a, b) => (a.ts_ms || 0) - (b.ts_ms || 0) || a.tier - b.tier);
+      sorted.sort((a, b) => matchTimeBucket(a) - matchTimeBucket(b) || (a.ts_ms || 0) - (b.ts_ms || 0) || leagueRank(a.league_slug, a.tier) - leagueRank(b.league_slug, b.tier));
     } else if (state.sortBy === "fav") {
       const minOdd = (m) => {
         const o = m.odds || {};
@@ -511,7 +549,12 @@
       };
       sorted.sort((a, b) => gap(a) - gap(b));
     } else {
-      sorted.sort((a, b) => a.tier - b.tier || a.league_name.localeCompare(b.league_name) || (a.ts_ms || 0) - (b.ts_ms || 0));
+      sorted.sort(
+        (a, b) =>
+          leagueRank(a.league_slug, a.tier) - leagueRank(b.league_slug, b.tier) ||
+          matchTimeBucket(a) - matchTimeBucket(b) ||
+          (a.ts_ms || 0) - (b.ts_ms || 0)
+      );
     }
     return sorted;
   }
