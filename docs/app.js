@@ -990,13 +990,151 @@
     return icons.join(" ");
   }
 
-  function renderTeamRosterCard(rosterObj, fallbackName) {
+  function posDepthAndLane(p) {
+    const abbr = ((p.position && p.position.abbreviation) || "").toUpperCase();
+    const place = Number(p.formationPlace) || 99;
+
+    // Depth: 0 = GK, 1 = DEF, 2 = DM/M, 3 = AM/W, 4 = FW
+    let depth = 2.0;
+    if (abbr === "G" || abbr === "GK" || place === 1) depth = 0.0;
+    else if (/^(RB|RWB|CB|CD|LB|LWB|SW|D)/.test(abbr)) depth = 1.0;
+    else if (/^(DM)/.test(abbr)) depth = 2.0;
+    else if (/^(RM|CM|LM|M)/.test(abbr)) depth = 2.4;
+    else if (/^(AM|RW|LW|W)/.test(abbr)) depth = 3.2;
+    else if (/^(F|ST|CF|SS)/.test(abbr)) depth = 4.0;
+    else depth = 1.0 + place * 0.25;
+
+    // Lane: -2 (left) .. 0 (center) .. +2 (right)
+    let lane = 0.0;
+    if (/(LWB|LB|LM|LW|AM-L|CD-L|DM-L|CM-L|F-L|CF-L|-L$)/.test(abbr)) lane = abbr.includes("CD") || abbr.includes("CM") || abbr.includes("DM") ? -0.6 : -1.5;
+    else if (/(RWB|RB|RM|RW|AM-R|CD-R|DM-R|CM-R|F-R|CF-R|-R$)/.test(abbr)) lane = abbr.includes("CD") || abbr.includes("CM") || abbr.includes("DM") ? 0.6 : 1.5;
+    else lane = (place % 2 === 0 ? 0.2 : -0.2);
+
+    return { depth, lane, place };
+  }
+
+  function buildFormationRows(rosterObj, flipSides) {
+    const allPlayers = rosterObj.roster || [];
+    const starters = allPlayers.filter((p) => p.starter);
+    if (!starters.length) return [];
+
+    const fmtStr = String(rosterObj.formation || "").trim();
+    const parsed = fmtStr
+      .split("-")
+      .map((n) => parseInt(n, 10))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    const outfieldSum = parsed.reduce((a, b) => a + b, 0);
+    const lineCounts = outfieldSum === starters.length - 1 && parsed.length >= 2 ? [1, ...parsed] : [1, 4, 4, 2];
+
+    const annotated = starters.map((p) => ({ p, ...posDepthAndLane(p) }));
+    annotated.sort((a, b) => a.depth - b.depth || a.place - b.place);
+
+    const rows = [];
+    let idx = 0;
+    for (const cnt of lineCounts) {
+      const slice = annotated.slice(idx, idx + cnt);
+      idx += cnt;
+      if (!slice.length) continue;
+      // Sort left-to-right; when team attacks upwards (away), mirror lane so right-back is on right side
+      slice.sort((a, b) => (flipSides ? b.lane - a.lane : a.lane - b.lane));
+      rows.push(slice.map((x) => x.p));
+    }
+    if (idx < annotated.length) {
+      rows.push(annotated.slice(idx).map((x) => x.p));
+    }
+    return rows;
+  }
+
+  function renderPitchPlayer(p, sideClass, isGk) {
+    const rawName = (p.athlete && (p.athlete.shortName || p.athlete.displayName)) || "Cầu thủ";
+    const jersey = p.jersey || "•";
+    const evIcons = renderPlayerEventsIcons(p);
+    const fullName = (p.athlete && p.athlete.displayName) || rawName;
+    const pos = posVN(p.position && p.position.abbreviation);
+
+    return `
+      <div class="pitch-player" title="${esc(fullName)} (#${esc(jersey)} · ${esc(pos)})">
+        <div class="pitch-jersey ${sideClass} ${isGk ? "gk" : ""}">
+          <span>${esc(jersey)}</span>
+          ${evIcons ? `<span class="pitch-badge">${esc(evIcons)}</span>` : ""}
+        </div>
+        <span class="pitch-pname">${esc(rawName)}</span>
+      </div>
+    `;
+  }
+
+  function renderTacticalPitch(homeR, awayR, m) {
+    const homeName = (homeR && homeR.team && homeR.team.displayName) || m.home_name;
+    const awayName = (awayR && awayR.team && awayR.team.displayName) || m.away_name;
+    const homeFmt = (homeR && homeR.formation) || "—";
+    const awayFmt = (awayR && awayR.formation) || "—";
+
+    // Home at top half (GK at top -> FW near center)
+    const homeRows = homeR ? buildFormationRows(homeR, true) : [];
+    // Away at bottom half (FW near center -> GK at bottom), so reverse row order
+    const awayRows = awayR ? buildFormationRows(awayR, false).slice().reverse() : [];
+
+    const homeHtml = homeRows
+      .map((row, idx) => `<div class="pitch-row">${row.map((p) => renderPitchPlayer(p, "home", idx === 0)).join("")}</div>`)
+      .join("");
+    const awayHtml = awayRows
+      .map((row, idx) => `<div class="pitch-row">${row.map((p) => renderPitchPlayer(p, "away", idx === awayRows.length - 1)).join("")}</div>`)
+      .join("");
+
+    return `
+      <div class="pitch-wrap">
+        <div class="pitch-team-bar">
+          <div class="pitch-team-id">
+            <span class="kit-dot home"></span>
+            <span>${esc(homeName)} (Sân nhà)</span>
+          </div>
+          <span class="pitch-formation">Sơ đồ ${esc(homeFmt)}</span>
+        </div>
+
+        <div class="pitch-board">
+          <svg class="pitch-svg" viewBox="0 0 400 640" preserveAspectRatio="none" aria-hidden="true">
+            <g fill="none" stroke="rgba(255,255,255,0.38)" stroke-width="2">
+              <rect x="12" y="10" width="376" height="620" rx="2" />
+              <line x1="12" y1="320" x2="388" y2="320" />
+              <circle cx="200" cy="320" r="46" />
+              <circle cx="200" cy="320" r="3" fill="rgba(255,255,255,0.65)" />
+              <!-- Top Penalty Area -->
+              <rect x="96" y="10" width="208" height="84" />
+              <rect x="148" y="10" width="104" height="30" />
+              <circle cx="200" cy="68" r="2.5" fill="rgba(255,255,255,0.65)" />
+              <path d="M 158 94 A 48 48 0 0 0 242 94" />
+              <!-- Bottom Penalty Area -->
+              <rect x="96" y="546" width="208" height="84" />
+              <rect x="148" y="600" width="104" height="30" />
+              <circle cx="200" cy="572" r="2.5" fill="rgba(255,255,255,0.65)" />
+              <path d="M 158 546 A 48 48 0 0 1 242 546" />
+              <!-- Corner Arcs -->
+              <path d="M 12 22 A 12 12 0 0 0 24 10" />
+              <path d="M 376 10 A 12 12 0 0 0 388 22" />
+              <path d="M 12 618 A 12 12 0 0 1 24 630" />
+              <path d="M 376 630 A 12 12 0 0 1 388 618" />
+            </g>
+          </svg>
+
+          <div class="pitch-half home">${homeHtml}</div>
+          <div class="pitch-half away">${awayHtml}</div>
+        </div>
+
+        <div class="pitch-team-bar away">
+          <div class="pitch-team-id">
+            <span class="kit-dot away"></span>
+            <span>${esc(awayName)} (Sân khách)</span>
+          </div>
+          <span class="pitch-formation">Sơ đồ ${esc(awayFmt)}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderTeamBenchCard(rosterObj, fallbackName) {
     const teamName = (rosterObj.team && rosterObj.team.displayName) || fallbackName;
     const formation = rosterObj.formation || "";
     const allPlayers = rosterObj.roster || [];
-    const starters = allPlayers
-      .filter((p) => p.starter)
-      .sort((a, b) => (Number(a.formationPlace) || 99) - (Number(b.formationPlace) || 99));
     const subs = allPlayers.filter((p) => !p.starter);
 
     const renderRow = (p) => {
@@ -1019,16 +1157,10 @@
     return `
       <div class="lineup-card">
         <div class="lineup-card-head">
-          <span>${esc(teamName)}</span>
+          <span>Dự bị · ${esc(teamName)} (${subs.length})</span>
           ${formation ? `<span class="formation-badge">${esc(formation)}</span>` : ""}
         </div>
-        <div class="lineup-subhead">Đội hình xuất phát (${starters.length})</div>
-        ${starters.length ? starters.map(renderRow).join("") : `<div class="player-row" style="color:var(--ink-muted)">Chưa có danh sách đá chính</div>`}
-        ${
-          subs.length
-            ? `<div class="lineup-subhead">Dự bị (${subs.length})</div>${subs.map(renderRow).join("")}`
-            : ""
-        }
+        ${subs.length ? subs.map(renderRow).join("") : `<div class="player-row" style="color:var(--ink-muted)">Không có danh sách dự bị</div>`}
       </div>
     `;
   }
@@ -1160,9 +1292,10 @@
       const homeR = rosters.find((r) => r.homeAway === "home") || rosters[0];
       const awayR = rosters.find((r) => r.homeAway === "away") || rosters[1];
       lineupHtml = `
+        ${renderTacticalPitch(homeR, awayR, m)}
         <div class="lineup-grid">
-          ${homeR ? renderTeamRosterCard(homeR, m.home_name) : ""}
-          ${awayR ? renderTeamRosterCard(awayR, m.away_name) : ""}
+          ${homeR ? renderTeamBenchCard(homeR, m.home_name) : ""}
+          ${awayR ? renderTeamBenchCard(awayR, m.away_name) : ""}
         </div>
       `;
     } else {
