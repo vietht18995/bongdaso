@@ -1678,37 +1678,70 @@
     renderMatches();
   }
 
+  function getVnMatchdayIso() {
+    const vnMs = Date.now() + 7 * 3600 * 1000;
+    const vnDt = new Date(vnMs);
+    const vnHour = vnDt.getUTCHours();
+    if (vnHour < 6) {
+      vnDt.setUTCDate(vnDt.getUTCDate() - 1);
+    }
+    return vnDt.toISOString().slice(0, 10);
+  }
+
+  function alignDayLabelsToTodayVN() {
+    const days = (state.data && state.data.days) || [];
+    if (!days.length) return;
+    const vnToday = getVnMatchdayIso();
+    const idx = days.findIndex((d) => d.key === vnToday);
+    if (idx > 0) {
+      state.activeDayIdx = idx;
+      for (let i = 0; i < days.length; i++) {
+        if (i === idx) days[i].label = "Hôm nay";
+        else if (i === idx - 1) days[i].label = "Hôm qua";
+        else if (i === idx + 1) days[i].label = "Ngày mai";
+      }
+    }
+  }
+
   async function loadData() {
-    if (window.__BDS_DATA__) {
-      state.data = window.__BDS_DATA__;
-    } else {
+    const isHttp = location.protocol === "http:" || location.protocol === "https:";
+    const bust = Date.now();
+
+    if (isHttp) {
       try {
-        const res = await fetch("data/today.json", { cache: "no-store" });
+        const res = await fetch(`data/today.json?t=${bust}`, { cache: "no-store" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         state.data = await res.json();
       } catch (err) {
-        els.matchesRoot.innerHTML = `
-          <div class="empty-state">
-            <h3>Chưa tải được dữ liệu trận đấu</h3>
-            <p>Hãy chạy lệnh <code>python3 scripts/update_bds.py</code> (hoặc <code>/updatebds</code>) để cập nhật dữ liệu mới nhất.</p>
-            <p style="font-size:12px;color:var(--ink-muted)">Chi tiết lỗi: ${esc(err.message)}</p>
-          </div>
-        `;
-        return;
+        if (window.__BDS_DATA__) {
+          state.data = window.__BDS_DATA__;
+        } else {
+          els.matchesRoot.innerHTML = `
+            <div class="empty-state">
+              <h3>Chưa tải được dữ liệu trận đấu</h3>
+              <p>Hãy chạy lệnh <code>python3 scripts/update_bds.py</code> (hoặc <code>/updatebds</code>) để cập nhật dữ liệu mới nhất.</p>
+              <p style="font-size:12px;color:var(--ink-muted)">Chi tiết lỗi: ${esc(err.message)}</p>
+            </div>
+          `;
+          return;
+        }
       }
+    } else if (window.__BDS_DATA__) {
+      state.data = window.__BDS_DATA__;
     }
 
-    if (window.__BDS_RESULTS__) {
-      state.resultsData = window.__BDS_RESULTS__;
-    } else {
+    if (isHttp) {
       try {
-        const rres = await fetch("data/results_10d.json", { cache: "no-store" });
+        const rres = await fetch(`data/results_10d.json?t=${bust}`, { cache: "no-store" });
         if (rres.ok) state.resultsData = await rres.json();
       } catch (_) {
-        state.resultsData = { days: [] };
+        state.resultsData = window.__BDS_RESULTS__ || { days: [] };
       }
+    } else {
+      state.resultsData = window.__BDS_RESULTS__ || { days: [] };
     }
 
+    alignDayLabelsToTodayVN();
     renderAll();
     // Immediately sync live scores & status from ESPN on load, then every 45 seconds
     syncLiveScores(false);
