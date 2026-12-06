@@ -15,8 +15,11 @@
     detailTab: "h2h", // lineup | h2h | home10 | away10 | compare
     h2hSameVenue: false,
     teamView: null, // { id, name, shortName, logo, leagueSlug, leagueName, dateUtc, last10, prevMatch, prevIsResult }
-    teamTab: "upcoming", // upcoming | history
-    teamCache: new Map(), // teamId -> { loading, error, info, upcoming, finished, fetchedAt }
+    teamTab: "upcoming", // upcoming | history | squad
+    teamCache: new Map(), // teamId -> { loading, error, info, upcoming, finished, roster, fetchedAt }
+    clubMetaCache: new Map(), // teamName -> { loading, manager, chair, venue, capacity, city }
+    standingsLeague: "eng.1",
+    standingsCache: new Map(), // slug -> { loading, error, data, fetchedAt }
     liveRefreshing: false,
     lastLiveSync: null,
     summaryCache: new Map(), // matchId -> { loading, error, data, fetchedAt }
@@ -310,6 +313,51 @@
 
   /* ================== TOP TABS & 10-DAY RESULTS DATE STRIP ================== */
 
+  const STANDINGS_LEAGUES = [
+    { slug: "eng.1", label: "🏴󠁧󠁢󠁥󠁮󠁧󠁿 Premier League (Ngoại hạng Anh)" },
+    { slug: "esp.1", label: "🇪🇸 La Liga (Tây Ban Nha)" },
+    { slug: "ger.1", label: "🇩🇪 Bundesliga (Đức)" },
+    { slug: "ita.1", label: "🇮🇹 Serie A (Ý)" },
+    { slug: "fra.1", label: "🇫🇷 Ligue 1 (Pháp)" },
+    { slug: "uefa.champions", label: "🇪🇺 UEFA Champions League (C1)" },
+    { slug: "uefa.europa", label: "🇪🇺 UEFA Europa League (C2)" },
+    { slug: "uefa.europa.conf", label: "🇪🇺 UEFA Conference League (C3)" },
+    { slug: "ned.1", label: "🇳🇱 Eredivisie (Hà Lan)" },
+    { slug: "por.1", label: "🇵🇹 Primeira Liga (Bồ Đào Nha)" },
+    { slug: "bel.1", label: "🇧🇪 Jupiler Pro League (Bỉ)" },
+    { slug: "tur.1", label: "🇹🇷 Süper Lig (Thổ Nhĩ Kỳ)" },
+    { slug: "sco.1", label: "🏴󠁧󠁢󠁳󠁣󠁴󠁿 Scottish Premiership (Scotland)" },
+    { slug: "gre.1", label: "🇬🇷 Super League (Hy Lạp)" },
+    { slug: "eng.2", label: "🏴󠁧󠁢󠁥󠁮󠁧󠁿 Championship (Hạng Nhất Anh)" },
+    { slug: "esp.2", label: "🇪🇸 La Liga 2 (Hạng Nhì TBN)" },
+    { slug: "ger.2", label: "🇩🇪 2. Bundesliga (Hạng Nhì Đức)" },
+    { slug: "ita.2", label: "🇮🇹 Serie B (Hạng Nhì Ý)" },
+    { slug: "fra.2", label: "🇫🇷 Ligue 2 (Hạng Nhì Pháp)" },
+  ];
+
+  async function fetchStandings(slug, force = false) {
+    const cached = state.standingsCache.get(slug);
+    if (!force && cached && !cached.loading && cached.data && Date.now() - cached.fetchedAt < 180000) {
+      return;
+    }
+    state.standingsCache.set(slug, { loading: true, error: null, data: cached ? cached.data : null, fetchedAt: Date.now() });
+    if (state.viewMode === "standings" && state.standingsLeague === slug) renderMatches();
+
+    try {
+      const url = `https://site.api.espn.com/apis/v2/sports/soccer/${slug}/standings`;
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      state.standingsCache.set(slug, { loading: false, error: null, data: json, fetchedAt: Date.now() });
+    } catch (err) {
+      state.standingsCache.set(slug, { loading: false, error: err.message, data: null, fetchedAt: Date.now() });
+    }
+    if (state.viewMode === "standings" && state.standingsLeague === slug) {
+      renderMetaStrip();
+      renderMatches();
+    }
+  }
+
   function renderDayTabs() {
     const days = (state.data && state.data.days) || [];
     const rdays = (state.resultsData && state.resultsData.days) || [];
@@ -332,6 +380,11 @@
       <span class="count">${totalResults}</span>
     </button>`;
 
+    const stActive = state.viewMode === "standings" ? "active" : "";
+    html += `<button type="button" class="day-tab ${stActive}" data-mode="standings" data-idx="0">
+      <span>BXH</span>
+    </button>`;
+
     els.dayTabs.innerHTML = html;
 
     els.dayTabs.querySelectorAll(".day-tab").forEach((btn) => {
@@ -345,6 +398,8 @@
         renderAll();
         if (mode === "upcoming") {
           syncLiveScores(false);
+        } else if (mode === "standings") {
+          fetchStandings(state.standingsLeague, false);
         }
       });
     });
@@ -381,14 +436,29 @@
   }
 
   function renderMetaStrip() {
-    const day = getActiveDay();
+    const toolbarEl = document.querySelector(".toolbar");
+    if (toolbarEl) toolbarEl.style.display = state.viewMode === "standings" ? "none" : "flex";
+    els.leaguePills.style.display = state.viewMode === "standings" ? "none" : "flex";
+
     const db = (state.data && state.data.db_stats) || {};
-    const matches = (day && day.matches) || [];
-    const leagueSet = new Set(matches.map((m) => m.league_slug));
     const totalHist = db.total_matches ? db.total_matches.toLocaleString("vi-VN") : "—";
     const minY = db.min_date ? db.min_date.slice(0, 4) : "2005";
-
     els.subtitleMeta.textContent = `Cập nhật: ${(state.data && state.data.generated_at_vn) || ""} · 1X2 & Kèo Châu Á 3 độ · Lịch sử ${minY}–nay (${totalHist} trận)`;
+
+    if (state.viewMode === "standings") {
+      const lg = STANDINGS_LEAGUES.find((x) => x.slug === state.standingsLeague) || STANDINGS_LEAGUES[0];
+      els.metaItems.innerHTML = `
+        <span class="meta-item">Bảng xếp hạng trực tiếp: <strong>${esc(lg.label)}</strong></span>
+        <span class="meta-item">Nhấn vào bất kỳ đội bóng nào trong BXH để xem Hồ sơ &amp; Lịch đấu</span>
+      `;
+      els.liveRefreshBtn.style.display = "none";
+      els.liveStatusText.textContent = "";
+      return;
+    }
+
+    const day = getActiveDay();
+    const matches = (day && day.matches) || [];
+    const leagueSet = new Set(matches.map((m) => m.league_slug));
 
     if (state.viewMode === "results") {
       const homeWins = matches.filter((m) => m.ftr === "H").length;
@@ -710,7 +780,157 @@
     `;
   }
 
+  function renderStandingsView() {
+    const slug = state.standingsLeague;
+    const entry = state.standingsCache.get(slug);
+    const optionsHtml = STANDINGS_LEAGUES.map(
+      (lg) => `<option value="${esc(lg.slug)}" ${lg.slug === slug ? "selected" : ""}>${esc(lg.label)}</option>`
+    ).join("");
+
+    const barHtml = `
+      <div class="standings-bar">
+        <div class="standings-select-wrap">
+          <label for="standings-league-select">Chọn giải đấu:</label>
+          <select id="standings-league-select" class="standings-select">${optionsHtml}</select>
+        </div>
+        <button type="button" class="live-refresh-btn" id="standings-refresh-btn" ${entry && entry.loading ? "disabled" : ""}>
+          <span>${entry && entry.loading ? "Đang tải..." : "Làm mới BXH"}</span>
+        </button>
+      </div>
+    `;
+
+    let bodyHtml = "";
+    if (!entry || (entry.loading && !entry.data)) {
+      bodyHtml = `<div class="empty-state" style="padding:40px 16px"><p>Đang tải bảng xếp hạng mới nhất...</p></div>`;
+    } else if (entry.error && !entry.data) {
+      bodyHtml = `<div class="empty-state" style="padding:32px 16px"><h3>Chưa tải được bảng xếp hạng</h3><p>${esc(entry.error)}</p></div>`;
+    } else {
+      const d = entry.data || {};
+      const children = d.children || [];
+      if (!children.length) {
+        bodyHtml = `<div class="empty-state" style="padding:32px 16px"><p>Giải đấu này hiện chưa có bảng xếp hạng.</p></div>`;
+      } else {
+        bodyHtml = children
+          .map((group) => {
+            const entries = (group.standings && group.standings.entries) || [];
+            const notesMap = new Map();
+            const rowsHtml = entries
+              .map((row, idx) => {
+                const stats = {};
+                for (const s of row.stats || []) stats[s.name] = s.displayValue;
+                const rank = stats.rank || String(idx + 1);
+                const team = row.team || {};
+                const tid = String(team.id || "");
+                const tName = team.displayName || team.shortDisplayName || "Đội bóng";
+                const tShort = team.shortDisplayName || tName;
+                const tLogo = (team.logos && team.logos[0] && team.logos[0].href) || "";
+                const note = row.note || {};
+                const noteColor = note.color || "";
+                if (noteColor && note.description) {
+                  notesMap.set(noteColor, note.description);
+                }
+                const gd = stats.pointDifferential || "0";
+                const gdClass = gd.startsWith("+") ? "text-win" : gd.startsWith("-") ? "text-loss" : "";
+                const rankStyle = noteColor ? `border-left: 3px solid ${esc(noteColor)}; padding-left: 4px;` : "";
+
+                return `
+                  <tr>
+                    <td style="${rankStyle}"><span class="st-rank">${esc(rank)}</span></td>
+                    <td class="col-team">
+                      <button type="button" class="st-team-btn" data-st-id="${esc(tid)}" data-st-name="${esc(tName)}" data-st-short="${esc(tShort)}" data-st-logo="${esc(tLogo)}">
+                        ${renderLogo(tLogo, tName)}
+                        <span class="st-team-name">${esc(tName)}</span>
+                      </button>
+                    </td>
+                    <td class="mono">${esc(stats.gamesPlayed || "0")}</td>
+                    <td class="mono">${esc(stats.wins || "0")}</td>
+                    <td class="mono">${esc(stats.ties || "0")}</td>
+                    <td class="mono">${esc(stats.losses || "0")}</td>
+                    <td class="mono hide-sm">${esc(stats.pointsFor || "0")}:${esc(stats.pointsAgainst || "0")}</td>
+                    <td class="mono ${gdClass}">${esc(gd)}</td>
+                    <td class="st-pts">${esc(stats.points || "0")}</td>
+                  </tr>
+                `;
+              })
+              .join("");
+
+            const legendHtml = notesMap.size
+              ? `<div class="standings-legend">${Array.from(notesMap.entries())
+                  .map(([col, desc]) => `<span class="legend-item"><span class="legend-dot" style="background:${esc(col)}"></span><span>${esc(desc)}</span></span>`)
+                  .join("")}</div>`
+              : "";
+
+            return `
+              <div class="standings-card">
+                <div class="standings-head">
+                  <span>${esc(group.name || d.name || "Bảng xếp hạng")}</span>
+                  <span style="font-size:12px;color:var(--ink-muted)">${entries.length} đội</span>
+                </div>
+                <table class="standings-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th class="col-team">Đội bóng</th>
+                      <th class="col-num">Tr</th>
+                      <th class="col-num">T</th>
+                      <th class="col-num">H</th>
+                      <th class="col-num">B</th>
+                      <th class="hide-sm">BT:BB</th>
+                      <th class="col-num">HS</th>
+                      <th class="col-pts">Đ</th>
+                    </tr>
+                  </thead>
+                  <tbody>${rowsHtml}</tbody>
+                </table>
+                ${legendHtml}
+              </div>
+            `;
+          })
+          .join("");
+      }
+    }
+
+    els.matchesRoot.innerHTML = `${barHtml}${bodyHtml}`;
+
+    const sel = els.matchesRoot.querySelector("#standings-league-select");
+    if (sel) {
+      sel.addEventListener("change", (e) => {
+        state.standingsLeague = e.target.value;
+        renderMetaStrip();
+        fetchStandings(state.standingsLeague, false);
+        renderMatches();
+      });
+    }
+    const refBtn = els.matchesRoot.querySelector("#standings-refresh-btn");
+    if (refBtn) {
+      refBtn.addEventListener("click", () => fetchStandings(state.standingsLeague, true));
+    }
+    els.matchesRoot.querySelectorAll(".st-team-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const name = btn.dataset.stName;
+        const lgInfo = STANDINGS_LEAGUES.find((x) => x.slug === slug);
+        openTeamProfile({
+          id: btn.dataset.stId || "",
+          name,
+          shortName: btn.dataset.stShort || name,
+          logo: btn.dataset.stLogo || "",
+          leagueSlug: slug,
+          leagueName: lgInfo ? lgInfo.label : slug,
+          flag: "",
+          dateUtc: "",
+          last10: findLast10ByTeamName(name),
+          prevMatch: null,
+          prevIsResult: false,
+        });
+      });
+    });
+  }
+
   function renderMatches() {
+    if (state.viewMode === "standings") {
+      renderStandingsView();
+      return;
+    }
     const matches = getFilteredMatches();
     if (!matches.length) {
       els.matchesRoot.innerHTML = `
@@ -1801,11 +2021,70 @@
     return "";
   }
 
+  async function fetchWikidataClubInfo(teamName) {
+    const key = (teamName || "").trim().toLowerCase();
+    if (!key) return;
+    const cached = state.clubMetaCache.get(key);
+    if (cached && (cached.loading || cached.fetched)) return;
+
+    state.clubMetaCache.set(key, { loading: true, fetched: false });
+    try {
+      const sUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(teamName)}&language=en&limit=5&format=json&origin=*`;
+      const sRes = await fetch(sUrl);
+      if (!sRes.ok) throw new Error("wd search err");
+      const sJson = await sRes.json();
+      const qids = (sJson.search || []).map((x) => x.id).filter(Boolean);
+      if (!qids.length) {
+        state.clubMetaCache.set(key, { loading: false, fetched: true });
+        return;
+      }
+      const vals = qids.map((q) => `wd:${q}`).join(" ");
+      const sparql = `
+        SELECT ?clubLabel ?managerLabel ?chairLabel ?venueLabel ?cityLabel ?capacity WHERE {
+          VALUES ?club { ${vals} }
+          ?club wdt:P31/wdt:P279* wd:Q476028 .
+          OPTIONAL { ?club wdt:P286 ?manager . }
+          OPTIONAL { ?club wdt:P488 ?chair . }
+          OPTIONAL { ?club wdt:P115 ?venue . OPTIONAL { ?venue wdt:P1083 ?capacity . } }
+          OPTIONAL { ?club wdt:P159 ?city . }
+          SERVICE wikibase:label { bd:serviceParam wikibase:language "vi,en". }
+        } LIMIT 1
+      `;
+      const spUrl = `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`;
+      const spRes = await fetch(spUrl);
+      if (!spRes.ok) throw new Error("wd sparql err");
+      const spJson = await spRes.json();
+      const row = (spJson.results && spJson.results.bindings && spJson.results.bindings[0]) || null;
+      if (row) {
+        const capNum = row.capacity ? Number(row.capacity.value) : null;
+        state.clubMetaCache.set(key, {
+          loading: false,
+          fetched: true,
+          manager: row.managerLabel ? row.managerLabel.value : "",
+          chair: row.chairLabel ? row.chairLabel.value : "",
+          venue: row.venueLabel ? row.venueLabel.value : "",
+          capacity: capNum && Number.isFinite(capNum) ? capNum.toLocaleString("vi-VN") : "",
+          city: row.cityLabel ? row.cityLabel.value : "",
+        });
+      } else {
+        state.clubMetaCache.set(key, { loading: false, fetched: true });
+      }
+    } catch (_) {
+      state.clubMetaCache.set(key, { loading: false, fetched: true });
+    }
+    if (state.teamView && state.teamView.name.toLowerCase() === key) {
+      renderDrawerContent();
+    }
+  }
+
   async function fetchTeamSchedule(ctx, force = false) {
+    // Trigger Wikidata club facts lookup in parallel
+    fetchWikidataClubInfo(ctx.name);
+
     const tid = await resolveMissingTeamId(ctx);
     ctx.id = tid;
     if (!tid) {
-      state.teamCache.set(`name:${ctx.name}`, { loading: false, error: "Không tìm thấy mã đội bóng trên ESPN.", info: null, upcoming: [], finished: [], fetchedAt: Date.now() });
+      state.teamCache.set(`name:${ctx.name}`, { loading: false, error: "Không tìm thấy mã đội bóng trên ESPN.", info: null, upcoming: [], finished: [], roster: [], fetchedAt: Date.now() });
       if (state.teamView && state.teamView.name === ctx.name) renderDrawerContent();
       return;
     }
@@ -1815,22 +2094,25 @@
     if (!force && cached && !cached.loading && cached.info && Date.now() - cached.fetchedAt < 120000) {
       return;
     }
-    state.teamCache.set(cacheKey, { loading: true, error: null, info: cached ? cached.info : null, upcoming: [], finished: [], fetchedAt: Date.now() });
+    state.teamCache.set(cacheKey, { loading: true, error: null, info: cached ? cached.info : null, upcoming: [], finished: [], roster: [], fetchedAt: Date.now() });
     if (state.teamView && state.teamView.id === tid) renderDrawerContent();
 
     try {
-      const base = `https://site.api.espn.com/apis/site/v2/sports/soccer/${ctx.leagueSlug}/teams/${encodeURIComponent(tid)}/schedule`;
-      const [pastRes, fixRes] = await Promise.all([
-        fetch(base, { cache: "no-store" }),
-        fetch(`${base}?fixture=true`, { cache: "no-store" }),
+      const base = `https://site.api.espn.com/apis/site/v2/sports/soccer/${ctx.leagueSlug}/teams/${encodeURIComponent(tid)}`;
+      const [pastRes, fixRes, rosRes] = await Promise.all([
+        fetch(`${base}/schedule`, { cache: "no-store" }),
+        fetch(`${base}/schedule?fixture=true`, { cache: "no-store" }),
+        fetch(`${base}/roster`, { cache: "no-store" }),
       ]);
       if (!pastRes.ok && !fixRes.ok) throw new Error(`HTTP ${pastRes.status}`);
       const pastJson = pastRes.ok ? await pastRes.json() : {};
       const fixJson = fixRes.ok ? await fixRes.json() : {};
-      const teamInfo = pastJson.team || fixJson.team || {};
+      const rosJson = rosRes.ok ? await rosRes.json() : {};
+      const teamInfo = pastJson.team || fixJson.team || rosJson.team || {};
 
       const finished = parseScheduleEvents(pastJson.events || [], tid, false);
       const upcoming = parseScheduleEvents(fixJson.events || [], tid, true);
+      const roster = rosJson.athletes || [];
 
       state.teamCache.set(cacheKey, {
         loading: false,
@@ -1838,6 +2120,7 @@
         info: teamInfo,
         upcoming,
         finished,
+        roster,
         fetchedAt: Date.now(),
       });
     } catch (err) {
@@ -1847,6 +2130,7 @@
         info: null,
         upcoming: [],
         finished: [],
+        roster: [],
         fetchedAt: Date.now(),
       });
     }
@@ -1864,6 +2148,57 @@
     els.drawer.classList.add("open");
     document.body.style.overflow = "hidden";
     fetchTeamSchedule(ctx, false);
+  }
+
+  function renderTeamRosterTab(athletes) {
+    if (!athletes || !athletes.length) {
+      return `<div class="empty-state" style="padding:28px 16px"><p>Chưa có danh sách cầu thủ cho đội bóng này.</p></div>`;
+    }
+    const groups = {
+      TM: { label: "Thủ môn", list: [] },
+      HV: { label: "Hậu vệ", list: [] },
+      TV: { label: "Tiền vệ", list: [] },
+      TĐ: { label: "Tiền đạo", list: [] },
+    };
+    for (const a of athletes) {
+      const abbr = (a.position && a.position.abbreviation) || "";
+      const p = posVN(abbr);
+      if (groups[p]) groups[p].list.push(a);
+      else groups.TV.list.push(a);
+    }
+
+    return Object.values(groups)
+      .filter((g) => g.list.length > 0)
+      .map((g) => {
+        g.list.sort((a, b) => (Number(a.jersey) || 999) - (Number(b.jersey) || 999));
+        const rows = g.list
+          .map((a) => {
+            const flagUrl = (a.flag && a.flag.href) || "";
+            const country = a.citizenship || "";
+            const ageStr = a.age ? `${a.age}t` : "";
+            return `
+              <div class="roster-player-row">
+                <div class="player-left">
+                  <span class="jersey-num">${esc(a.jersey || "—")}</span>
+                  <span class="player-name">${esc(a.displayName || a.fullName || "Cầu thủ")}</span>
+                  ${ageStr ? `<span class="pos-tag">${esc(ageStr)}</span>` : ""}
+                </div>
+                <span class="roster-country">
+                  ${flagUrl ? `<img src="${esc(flagUrl)}" alt="${esc(country)}" loading="lazy" />` : ""}
+                  <span>${esc(country)}</span>
+                </span>
+              </div>
+            `;
+          })
+          .join("");
+        return `
+          <div class="roster-group">
+            <div class="roster-group-head">${esc(g.label)} (${g.list.length})</div>
+            ${rows}
+          </div>
+        `;
+      })
+      .join("");
   }
 
   function renderTeamScheduleRows(items, isUpcoming) {
@@ -1925,7 +2260,9 @@
 
     const upcoming = (entry && entry.upcoming) || [];
     const finished = (entry && entry.finished) || [];
+    const roster = (entry && entry.roster) || [];
     const last10Sum = (ctx.last10 && ctx.last10.summary) || null;
+    const clubMeta = state.clubMetaCache.get((ctx.name || "").trim().toLowerCase()) || {};
 
     const backBar = `
       <div class="team-back-bar">
@@ -1962,6 +2299,28 @@
       </div>
     `;
 
+    const venueText = clubMeta.venue ? `${clubMeta.venue}${clubMeta.capacity ? ` (${clubMeta.capacity} chỗ)` : ""}` : clubMeta.loading ? "Đang tải..." : "—";
+    const factsGrid = `
+      <div class="club-facts-grid">
+        <div class="club-fact-box">
+          <div class="club-fact-label">Huấn luyện viên</div>
+          <div class="club-fact-val">${esc(clubMeta.manager || (clubMeta.loading ? "Đang tải..." : "—"))}</div>
+        </div>
+        <div class="club-fact-box">
+          <div class="club-fact-label">Chủ tịch CLB</div>
+          <div class="club-fact-val">${esc(clubMeta.chair || (clubMeta.loading ? "Đang tải..." : "—"))}</div>
+        </div>
+        <div class="club-fact-box">
+          <div class="club-fact-label">Sân vận động</div>
+          <div class="club-fact-val">${esc(venueText)}</div>
+        </div>
+        <div class="club-fact-box">
+          <div class="club-fact-label">Thành phố</div>
+          <div class="club-fact-val">${esc(clubMeta.city || (clubMeta.loading ? "Đang tải..." : "—"))}</div>
+        </div>
+      </div>
+    `;
+
     const tabs = `
       <div class="detail-tabs" role="tablist">
         <button type="button" class="detail-tab ${state.teamTab === "upcoming" ? "active" : ""}" data-team-tab="upcoming">
@@ -1970,16 +2329,21 @@
         <button type="button" class="detail-tab ${state.teamTab === "history" ? "active" : ""}" data-team-tab="history">
           Lịch sử đấu (${finished.length})
         </button>
+        <button type="button" class="detail-tab ${state.teamTab === "squad" ? "active" : ""}" data-team-tab="squad">
+          Cầu thủ (${roster.length})
+        </button>
       </div>
     `;
 
     let bodyHtml = "";
     if (!entry || (entry.loading && !entry.info)) {
-      bodyHtml = `<div class="empty-state" style="padding:36px 16px"><p>Đang tải thông tin, lịch sắp tới &amp; lịch sử đấu của ${esc(displayName)}...</p></div>`;
+      bodyHtml = `<div class="empty-state" style="padding:36px 16px"><p>Đang tải thông tin, lịch đấu &amp; danh sách cầu thủ của ${esc(displayName)}...</p></div>`;
     } else if (entry.error && !entry.info) {
       bodyHtml = `<div class="empty-state" style="padding:32px 16px"><h3>Chưa tải được dữ liệu đội bóng</h3><p>${esc(entry.error)}</p></div>`;
     } else if (state.teamTab === "upcoming") {
       bodyHtml = renderTeamScheduleRows(upcoming, true);
+    } else if (state.teamTab === "squad") {
+      bodyHtml = renderTeamRosterTab(roster);
     } else {
       const seasonListHtml = renderTeamScheduleRows(finished, false);
       const last10Html = ctx.last10
@@ -1988,7 +2352,7 @@
       bodyHtml = `${seasonListHtml}${last10Html}`;
     }
 
-    els.drawerBody.innerHTML = `${backBar}${hero}${tabs}${bodyHtml}`;
+    els.drawerBody.innerHTML = `${backBar}${hero}${factsGrid}${tabs}${bodyHtml}`;
 
     const backBtn = els.drawerBody.querySelector("#team-back-btn");
     if (backBtn) {
