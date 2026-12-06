@@ -1429,35 +1429,42 @@
 
     const rowsHtml = list
       .map((item) => {
-        const htStr = item.hthg !== null && item.htag !== null ? ` <span style="color:var(--ink-muted);font-size:11px">(${item.hthg}-${item.htag})</span>` : "";
+        const htStr = item.hthg !== null && item.htag !== null ? ` <span class="ht-sub">(${item.hthg}-${item.htag})</span>` : "";
         const hasAh = item.ah_line !== null && item.ah_line !== undefined;
         const ahInfo = hasAh
           ? `<div class="mono" style="font-weight:700">${fmtAhLine(item.ah_line)}</div>
-             <div class="mono" style="font-size:11px;color:var(--ink-muted)">${fmtOdd(item.ah_h)} / ${fmtOdd(item.ah_a)}</div>`
+             <div class="mono ah-sub-odds">${fmtOdd(item.ah_h)}/${fmtOdd(item.ah_a)}</div>`
           : `<span style="color:var(--ink-muted)">—</span>`;
 
         const winnerSide = item.ftr;
+        const shortDate = item.date && item.date.length >= 10 ? `${item.date.slice(8, 10)}/${item.date.slice(5, 7)}/${item.date.slice(2, 4)}` : item.date;
         return `
           <tr>
-            <td class="mono" style="white-space:nowrap">
+            <td class="mono hide-sm" style="white-space:nowrap">
               <div>${fmtDateVN(item.date)}</div>
               <div style="font-size:11px;color:var(--ink-muted)">${esc(item.season)} · ${esc(item.league)}</div>
             </td>
-            <td>
-              <span style="${winnerSide === "H" ? "font-weight:700" : ""}">${esc(item.home)}</span>
-              <span style="color:var(--ink-muted)"> vs </span>
-              <span style="${winnerSide === "A" ? "font-weight:700" : ""}">${esc(item.away)}</span>
+            <td class="td-match-cell">
+              <div class="td-match-teams">
+                <span class="${winnerSide === "H" ? "fw-700" : ""}">${esc(item.home)}</span>
+                <span class="vs-muted"> - </span>
+                <span class="${winnerSide === "A" ? "fw-700" : ""}">${esc(item.away)}</span>
+              </div>
+              <div class="show-sm td-sub-meta mono">${esc(shortDate)} · ${esc(item.div || item.league)}</div>
             </td>
-            <td class="cell-center mono" style="white-space:nowrap">
-              <strong>${item.fthg} - ${item.ftag}</strong>${htStr}
+            <td class="cell-center mono td-score-cell" style="white-space:nowrap">
+              <strong>${item.fthg}-${item.ftag}</strong>${htStr}
             </td>
-            <td class="cell-center" style="white-space:nowrap">
+            <td class="cell-center td-1x2-cell" style="white-space:nowrap">
               <span class="odd-pill ${winnerSide === "H" ? "hit" : ""}">${fmtOdd(item.odd_h)}</span>
               <span class="odd-pill ${winnerSide === "D" ? "hit" : ""}">${fmtOdd(item.odd_d)}</span>
               <span class="odd-pill ${winnerSide === "A" ? "hit" : ""}">${fmtOdd(item.odd_a)}</span>
             </td>
-            <td class="cell-center" style="white-space:nowrap">${ahInfo}</td>
-            <td class="cell-center">${renderH2HAhOutcome(item.ah_home_res)}</td>
+            <td class="cell-center td-ah-cell" style="white-space:nowrap">
+              ${ahInfo}
+              <div class="show-sm" style="margin-top:2px">${renderH2HAhOutcome(item.ah_home_res)}</div>
+            </td>
+            <td class="cell-center hide-sm">${renderH2HAhOutcome(item.ah_home_res)}</td>
           </tr>
         `;
       })
@@ -1467,15 +1474,15 @@
       ${filterBar}
       ${kpis}
       <div class="table-wrap">
-        <table class="data-table">
+        <table class="data-table data-table-compact">
           <thead>
             <tr>
-              <th>Ngày / Giải</th>
+              <th class="hide-sm">Ngày / Giải</th>
               <th>Trận đấu</th>
-              <th class="cell-center">Tỉ số (H1)</th>
-              <th class="cell-center">Châu Âu 1-X-2</th>
-              <th class="cell-center">Kèo Châu Á (Chủ)</th>
-              <th class="cell-center">KQ Kèo Á</th>
+              <th class="cell-center">Tỉ số</th>
+              <th class="cell-center">1-X-2</th>
+              <th class="cell-center">Kèo Á</th>
+              <th class="cell-center hide-sm">KQ Kèo Á</th>
             </tr>
           </thead>
           <tbody>${rowsHtml}</tbody>
@@ -1538,8 +1545,8 @@
     const rowsHtml = list
       .map((item) => {
         const venueHtml = item.is_home
-          ? `<span class="venue-tag home">S.Nhà</span>`
-          : `<span class="venue-tag">Khách</span>`;
+          ? `<span class="venue-tag home"><span class="hide-sm">S.Nhà</span><span class="show-sm">N</span></span>`
+          : `<span class="venue-tag"><span class="hide-sm">Khách</span><span class="show-sm">K</span></span>`;
         const roleTag =
           item.role === "fav"
             ? `<span class="role-tag role-fav">Trên</span>`
@@ -1550,35 +1557,42 @@
         let bet1x2Cell = `<span class="badge-bet neutral">—</span>`;
         if (item.team_odd) {
           if (item.bet_won) {
-            bet1x2Cell = `<span class="badge-bet won">✓ Thắng (${fmtSigned(item.bet_profit, "u")})</span>`;
+            bet1x2Cell = `<span class="badge-bet won">✓ ${fmtSigned(item.bet_profit, "u")}</span>`;
           } else {
-            bet1x2Cell = `<span class="badge-bet lost">✕ Thua (-1.00u)</span>`;
+            bet1x2Cell = `<span class="badge-bet lost">✕ -1.00u</span>`;
           }
         }
 
         const hasAh = item.team_ah !== null && item.team_ah !== undefined;
         const ahLineCell = hasAh
-          ? `<div class="mono" style="font-weight:700">${fmtAhLine(item.team_ah)}</div>
-             <div class="mono" style="font-size:11px;color:var(--ink-muted)">@ ${fmtOdd(item.team_ah_odd)}</div>`
+          ? `<div class="mono" style="font-weight:700">${fmtAhLine(item.team_ah)} <span class="ah-sub-odds">@${fmtOdd(item.team_ah_odd)}</span></div>`
           : `<span style="color:var(--ink-muted)">—</span>`;
+
+        const shortDate = item.date && item.date.length >= 10 ? `${item.date.slice(8, 10)}/${item.date.slice(5, 7)}/${item.date.slice(2, 4)}` : item.date;
 
         return `
           <tr>
-            <td class="mono" style="white-space:nowrap">
+            <td class="mono hide-sm" style="white-space:nowrap">
               <div>${fmtDateVN(item.date)}</div>
               <div style="font-size:11px;color:var(--ink-muted)">${esc(item.league)}</div>
             </td>
-            <td>${venueHtml}<strong>${esc(item.opponent)}</strong></td>
-            <td class="cell-center" style="white-space:nowrap">
-              <span class="dot-res res-${item.result}" style="display:inline-grid;margin-right:5px">${resLetterVN(item.result)}</span>
-              <span class="mono"><strong>${item.gf} - ${item.ga}</strong></span>
+            <td class="td-match-cell">
+              <div class="td-match-teams">${venueHtml}<strong>${esc(item.opponent)}</strong></div>
+              <div class="show-sm td-sub-meta mono">${esc(shortDate)} · ${esc(item.div || item.league)}</div>
             </td>
-            <td class="cell-center" style="white-space:nowrap">
+            <td class="cell-center td-score-cell" style="white-space:nowrap">
+              <span class="dot-res res-${item.result}" style="display:inline-grid;margin-right:3px">${resLetterVN(item.result)}</span>
+              <span class="mono"><strong>${item.gf}-${item.ga}</strong></span>
+            </td>
+            <td class="cell-center td-1x2-cell" style="white-space:nowrap">
               <div><span class="mono" style="font-weight:700">${fmtOdd(item.team_odd)}</span>${roleTag}</div>
-              <div style="margin-top:3px">${bet1x2Cell}</div>
+              <div style="margin-top:2px">${bet1x2Cell}</div>
             </td>
-            <td class="cell-center" style="white-space:nowrap">${ahLineCell}</td>
-            <td class="cell-center">${renderAhBadge(item.ah_result, item.ah_profit)}</td>
+            <td class="cell-center td-ah-cell" style="white-space:nowrap">
+              ${ahLineCell}
+              <div class="show-sm" style="margin-top:2px">${renderAhBadge(item.ah_result, item.ah_profit)}</div>
+            </td>
+            <td class="cell-center hide-sm">${renderAhBadge(item.ah_result, item.ah_profit)}</td>
           </tr>
         `;
       })
@@ -1587,15 +1601,15 @@
     return `
       ${kpis}
       <div class="table-wrap">
-        <table class="data-table">
+        <table class="data-table data-table-compact">
           <thead>
             <tr>
-              <th>Ngày / Giải</th>
+              <th class="hide-sm">Ngày / Giải</th>
               <th>Đối thủ</th>
               <th class="cell-center">Tỉ số</th>
-              <th class="cell-center">Châu Âu 1X2</th>
-              <th class="cell-center">Kèo Châu Á</th>
-              <th class="cell-center">KQ Kèo Á</th>
+              <th class="cell-center">1X2</th>
+              <th class="cell-center">Kèo Á</th>
+              <th class="cell-center hide-sm">KQ Kèo Á</th>
             </tr>
           </thead>
           <tbody>${rowsHtml}</tbody>
