@@ -1,0 +1,23 @@
+{
+  "name": "Bóng Đá Số Châu Âu",
+  "short_name": "Bóng Đá Số",
+  "description": "Lịch thi đấu bóng đá Châu Âu, tỷ lệ 1X2, Kèo Châu Á 3 độ, Live, đội hình sân bóng, BXH và lịch sử từ 2005.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#101412",
+  "theme_color": "#0e6f4b",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
