@@ -497,6 +497,12 @@
     "uefa.champions",
     "uefa.europa",
     "uefa.europa.conf",
+    "eng.fa",
+    "eng.league_cup",
+    "esp.copa_del_rey",
+    "ger.dfb_pokal",
+    "ita.coppa_italia",
+    "fra.coupe_de_france",
     "ned.1",
     "por.1",
     "bel.1",
@@ -2099,19 +2105,70 @@
 
     try {
       const base = `https://site.api.espn.com/apis/site/v2/sports/soccer/${ctx.leagueSlug}/teams/${encodeURIComponent(tid)}`;
-      const [pastRes, fixRes, rosRes] = await Promise.all([
+      const extraSlugs = new Set(["uefa.champions", "uefa.europa", "uefa.europa.conf"]);
+      const countryPrefix = String(ctx.leagueSlug || "").split(".")[0];
+      const domesticCupMap = {
+        eng: ["eng.1", "eng.fa", "eng.league_cup"],
+        esp: ["esp.1", "esp.copa_del_rey"],
+        ger: ["ger.1", "ger.dfb_pokal"],
+        ita: ["ita.1", "ita.coppa_italia"],
+        fra: ["fra.1", "fra.coupe_de_france"],
+      };
+      if (domesticCupMap[countryPrefix]) {
+        for (const s of domesticCupMap[countryPrefix]) extraSlugs.add(s);
+      }
+      extraSlugs.delete(ctx.leagueSlug);
+      const cupSlugs = Array.from(extraSlugs);
+
+      const mainPromises = [
         fetch(`${base}/schedule`, { cache: "no-store" }),
         fetch(`${base}/schedule?fixture=true`, { cache: "no-store" }),
         fetch(`${base}/roster`, { cache: "no-store" }),
+      ];
+      const cupPromises = cupSlugs.flatMap((slug) => {
+        const cBase = `https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/teams/${encodeURIComponent(tid)}`;
+        return [
+          fetch(`${cBase}/schedule`, { cache: "no-store" }).catch(() => null),
+          fetch(`${cBase}/schedule?fixture=true`, { cache: "no-store" }).catch(() => null),
+        ];
+      });
+
+      const [mainResults, cupResults] = await Promise.all([
+        Promise.all(mainPromises),
+        Promise.all(cupPromises),
       ]);
+      const [pastRes, fixRes, rosRes] = mainResults;
       if (!pastRes.ok && !fixRes.ok) throw new Error(`HTTP ${pastRes.status}`);
       const pastJson = pastRes.ok ? await pastRes.json() : {};
       const fixJson = fixRes.ok ? await fixRes.json() : {};
       const rosJson = rosRes.ok ? await rosRes.json() : {};
       const teamInfo = pastJson.team || fixJson.team || rosJson.team || {};
 
-      const finished = parseScheduleEvents(pastJson.events || [], tid, false);
-      const upcoming = parseScheduleEvents(fixJson.events || [], tid, true);
+      const finishedMap = new Map();
+      const upcomingMap = new Map();
+      const addEvents = (evs, isUp) => {
+        for (const item of parseScheduleEvents(evs, tid, isUp)) {
+          if (!item.id) continue;
+          const targetMap = isUp ? upcomingMap : finishedMap;
+          if (!targetMap.has(item.id)) targetMap.set(item.id, item);
+        }
+      };
+
+      addEvents(pastJson.events || [], false);
+      addEvents(fixJson.events || [], true);
+
+      const cupJsons = await Promise.all(
+        cupResults.map((r) => (r && r.ok ? r.json().catch(() => null) : null))
+      );
+      for (let i = 0; i < cupJsons.length; i++) {
+        const cj = cupJsons[i];
+        if (!cj || !cj.events) continue;
+        const isUp = i % 2 === 1;
+        addEvents(cj.events, isUp);
+      }
+
+      const finished = Array.from(finishedMap.values()).sort((a, b) => (b.tsMs || 0) - (a.tsMs || 0));
+      const upcoming = Array.from(upcomingMap.values()).sort((a, b) => (a.tsMs || 0) - (b.tsMs || 0));
       const roster = rosJson.athletes || [];
 
       state.teamCache.set(cacheKey, {

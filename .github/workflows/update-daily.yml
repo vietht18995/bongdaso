@@ -32,6 +32,7 @@ jobs:
           path: |
             data/csv_cache
             data/espn_results_cache
+            data/espn_cups_cache
             data/history.sqlite
           key: bds-history-v2-${{ github.run_id }}
           restore-keys: |

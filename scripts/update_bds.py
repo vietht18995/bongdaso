@@ -27,6 +27,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from build_history import DB_PATH, LEAGUES, build_database, parse_float, parse_signed_float  # noqa: E402
+from sync_cups import CUP_DIV_NAMES, sync_cups_to_db  # noqa: E402
 from team_names import TeamResolver, normalize_basic  # noqa: E402
 
 BASE_DIR = SCRIPT_DIR.parent
@@ -46,6 +47,12 @@ ESPN_LEAGUES: List[Dict[str, Any]] = [
     {"slug": "ger.1", "name": "Bundesliga", "country": "Đức", "flag": "🇩🇪", "tier": 1, "div": "D1"},
     {"slug": "ita.1", "name": "Serie A", "country": "Ý", "flag": "🇮🇹", "tier": 1, "div": "I1"},
     {"slug": "fra.1", "name": "Ligue 1", "country": "Pháp", "flag": "🇫🇷", "tier": 1, "div": "F1"},
+    {"slug": "eng.fa", "name": "FA Cup", "country": "Anh", "flag": "🏴󠁧󠁢󠁥󠁮󠁧󠁿", "tier": 2, "div": None},
+    {"slug": "eng.league_cup", "name": "Carabao Cup", "country": "Anh", "flag": "🏴󠁧󠁢󠁥󠁮󠁧󠁿", "tier": 2, "div": None},
+    {"slug": "esp.copa_del_rey", "name": "Copa del Rey", "country": "Tây Ban Nha", "flag": "🇪🇸", "tier": 2, "div": None},
+    {"slug": "ger.dfb_pokal", "name": "DFB-Pokal", "country": "Đức", "flag": "🇩🇪", "tier": 2, "div": None},
+    {"slug": "ita.coppa_italia", "name": "Coppa Italia", "country": "Ý", "flag": "🇮🇹", "tier": 2, "div": None},
+    {"slug": "fra.coupe_de_france", "name": "Coupe de France", "country": "Pháp", "flag": "🇫🇷", "tier": 2, "div": None},
     {"slug": "ned.1", "name": "Eredivisie", "country": "Hà Lan", "flag": "🇳🇱", "tier": 2, "div": "N1"},
     {"slug": "por.1", "name": "Primeira Liga", "country": "Bồ Đào Nha", "flag": "🇵🇹", "tier": 2, "div": "P1"},
     {"slug": "bel.1", "name": "Jupiler Pro League", "country": "Bỉ", "flag": "🇧🇪", "tier": 2, "div": "B1"},
@@ -62,7 +69,7 @@ ESPN_LEAGUES: List[Dict[str, Any]] = [
     {"slug": "sco.2", "name": "Scottish Championship", "country": "Scotland", "flag": "🏴󠁧󠁢󠁳󠁣󠁴󠁿", "tier": 4, "div": "SC1"},
 ]
 
-DIV_NAMES: Dict[str, str] = {k: v["name"] for k, v in LEAGUES.items()}
+DIV_NAMES: Dict[str, str] = {**{k: v["name"] for k, v in LEAGUES.items()}, **CUP_DIV_NAMES}
 
 
 def american_to_decimal(val: Any) -> Optional[float]:
@@ -1259,6 +1266,10 @@ def main() -> None:
     fd_fixtures = fetch_fd_fixtures()
     conn = sqlite3.connect(DB_PATH)
     resolver = TeamResolver(conn)
+
+    has_cups = conn.execute("SELECT COUNT(*) FROM matches WHERE div = 'UCL'").fetchone()[0] > 0
+    if not args.skip_history or not has_cups:
+        sync_cups_to_db(conn, resolver, lookback_days=160)
 
     days_payload: List[Dict[str, Any]] = []
     for offset in range(max(1, args.days)):
