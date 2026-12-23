@@ -497,12 +497,20 @@
     "uefa.champions",
     "uefa.europa",
     "uefa.europa.conf",
+    "uefa.super_cup",
     "eng.fa",
     "eng.league_cup",
+    "eng.charity",
     "esp.copa_del_rey",
+    "esp.super_cup",
     "ger.dfb_pokal",
+    "ger.super_cup",
     "ita.coppa_italia",
+    "ita.super_cup",
     "fra.coupe_de_france",
+    "fra.super_cup",
+    "ned.cup",
+    "sco.cis",
     "ned.1",
     "por.1",
     "bel.1",
@@ -2105,14 +2113,16 @@
 
     try {
       const base = `https://site.api.espn.com/apis/site/v2/sports/soccer/${ctx.leagueSlug}/teams/${encodeURIComponent(tid)}`;
-      const extraSlugs = new Set(["uefa.champions", "uefa.europa", "uefa.europa.conf"]);
+      const extraSlugs = new Set(["uefa.champions", "uefa.europa", "uefa.europa.conf", "uefa.super_cup"]);
       const countryPrefix = String(ctx.leagueSlug || "").split(".")[0];
       const domesticCupMap = {
-        eng: ["eng.1", "eng.fa", "eng.league_cup"],
-        esp: ["esp.1", "esp.copa_del_rey"],
-        ger: ["ger.1", "ger.dfb_pokal"],
-        ita: ["ita.1", "ita.coppa_italia"],
-        fra: ["fra.1", "fra.coupe_de_france"],
+        eng: ["eng.1", "eng.fa", "eng.league_cup", "eng.charity"],
+        esp: ["esp.1", "esp.copa_del_rey", "esp.super_cup"],
+        ger: ["ger.1", "ger.dfb_pokal", "ger.super_cup"],
+        ita: ["ita.1", "ita.coppa_italia", "ita.super_cup"],
+        fra: ["fra.1", "fra.coupe_de_france", "fra.super_cup"],
+        ned: ["ned.1", "ned.cup"],
+        sco: ["sco.1", "sco.cis"],
       };
       if (domesticCupMap[countryPrefix]) {
         for (const s of domesticCupMap[countryPrefix]) extraSlugs.add(s);

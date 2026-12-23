@@ -30,12 +30,20 @@ CUP_LEAGUES: List[Dict[str, str]] = [
     {"div": "UCL", "slug": "uefa.champions", "name": "Champions League", "country": "Châu Âu", "flag": "🇪🇺"},
     {"div": "UEL", "slug": "uefa.europa", "name": "Europa League", "country": "Châu Âu", "flag": "🇪🇺"},
     {"div": "UECL", "slug": "uefa.europa.conf", "name": "Conference League", "country": "Châu Âu", "flag": "🇪🇺"},
+    {"div": "USC", "slug": "uefa.super_cup", "name": "UEFA Super Cup", "country": "Châu Âu", "flag": "🇪🇺"},
     {"div": "FAC", "slug": "eng.fa", "name": "FA Cup", "country": "Anh", "flag": "🏴󠁧󠁢󠁥󠁮󠁧󠁿"},
     {"div": "EFL", "slug": "eng.league_cup", "name": "Carabao Cup", "country": "Anh", "flag": "🏴󠁧󠁢󠁥󠁮󠁧󠁿"},
+    {"div": "ECS", "slug": "eng.charity", "name": "FA Community Shield", "country": "Anh", "flag": "🏴󠁧󠁢󠁥󠁮󠁧󠁿"},
     {"div": "CDR", "slug": "esp.copa_del_rey", "name": "Copa del Rey", "country": "Tây Ban Nha", "flag": "🇪🇸"},
+    {"div": "SSC", "slug": "esp.super_cup", "name": "Supercopa de España", "country": "Tây Ban Nha", "flag": "🇪🇸"},
     {"div": "DFB", "slug": "ger.dfb_pokal", "name": "DFB-Pokal", "country": "Đức", "flag": "🇩🇪"},
+    {"div": "GSC", "slug": "ger.super_cup", "name": "DFL-Supercup", "country": "Đức", "flag": "🇩🇪"},
     {"div": "COI", "slug": "ita.coppa_italia", "name": "Coppa Italia", "country": "Ý", "flag": "🇮🇹"},
+    {"div": "ISC", "slug": "ita.super_cup", "name": "Supercoppa Italiana", "country": "Ý", "flag": "🇮🇹"},
     {"div": "CDF", "slug": "fra.coupe_de_france", "name": "Coupe de France", "country": "Pháp", "flag": "🇫🇷"},
+    {"div": "FSC", "slug": "fra.super_cup", "name": "Trophée des Champions", "country": "Pháp", "flag": "🇫🇷"},
+    {"div": "KNV", "slug": "ned.cup", "name": "KNVB Beker", "country": "Hà Lan", "flag": "🇳🇱"},
+    {"div": "SLC", "slug": "sco.cis", "name": "Scottish League Cup", "country": "Scotland", "flag": "🏴󠁧󠁢󠁳󠁣󠁴󠁿"},
 ]
 
 CUP_DIV_NAMES: Dict[str, str] = {c["div"]: c["name"] for c in CUP_LEAGUES}
